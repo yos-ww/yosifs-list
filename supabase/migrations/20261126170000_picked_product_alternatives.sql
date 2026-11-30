@@ -3,7 +3,7 @@
 --   • "N more"  = other products of the same kind at that store (same aisle, e.g. "rice"),
 --                 most similar to the picked product first.
 -- Typed (not picked) items work exactly as before.
--- This file is the current definition of search_list; it re-runs on every migration.
+-- search_list here is superseded by 20261130120000_fast_search.sql (same results, faster).
 
 create index if not exists products_category_trgm_idx
   on public.products using gin (category extensions.gin_trgm_ops);
