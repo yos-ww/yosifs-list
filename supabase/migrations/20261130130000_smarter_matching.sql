@@ -451,9 +451,14 @@ as $$
       ) as rn
     from (
       -- Same product: has all of your real (non-size) words, or all but one.     (GIN index on words)
+      -- For picked products, only look in the same aisle or department (potato crisps are in snacks).
       select c.id from public.products c, unnest(q2.key_words) as skip_w
        where c.words @> (case when cardinality(q2.key_words) > 1
                               then array_remove(q2.key_words, skip_w) else q2.key_words end)
+         and (q2.kind is null
+              or c.aisle_words && q2.kind_words
+              or coalesce(c.dept_words && q2.dept, false)
+              or (q2.dept is null and cardinality(q2.kind_words) = 0))
       union
       -- Alternatives: same aisle or department, sharing two of your real words (one if you have
       -- only one or two, e.g. "Potato Egypt" → other potatoes).
