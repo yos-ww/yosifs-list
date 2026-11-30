@@ -334,8 +334,10 @@ $$;
 --     variant words lower the score.
 --   • Faster: words are compared using the stored word lists (no text patterns per product), and
 --     same-aisle alternatives are found with an index on the aisle words. Generic aisle words like
---     "fresh" are ignored, so potatoes don't pull in fresh milk.
+--     "fresh" are ignored, so potatoes don't pull in fresh milk. Alternatives must also share a real
+--     (non-size) word with your product, e.g. other potatoes, not every vegetable.
 create index if not exists products_aisle_words_idx on public.products using gin (aisle_words);
+create index if not exists products_words_idx on public.products using gin (words);
 
 create or replace function public.search_list(
   queries   text[],
@@ -377,6 +379,8 @@ as $$
       -- aisle words without generic ones ("fresh vegetables" → {vegetable})
       array(select w from unnest(public.name_words(coalesce(q.kind, ''))) w
             where w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')) as kind_words,
+      -- name words that aren't sizes ("potato 1kg" → {potato}); alternatives must share one
+      array(select w from unnest(q.qwords) w where w !~ '\d') as key_words,
       case when q.kind is null then 0.5 else 0.75 end as main_min
     from q
     where cardinality(q.qwords) > 0
@@ -398,6 +402,7 @@ as $$
       select c.id from public.products c
        where cardinality(q2.kind_words) > 0
          and c.aisle_words && q2.kind_words                        -- GIN index (aisle words)
+         and c.words && q2.key_words                               -- GIN index (shares a real word)
     ) cand
     join public.products p on p.id = cand.id
     cross join lateral (
@@ -414,7 +419,8 @@ as $$
         -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
         least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
                    where v = any(p.words) and not v = any(q2.qwords)))::real as extra_vars,
-        (public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff
+        (q2.kind is not null                                       -- only checked for picked products
+         and public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff
     ) m
     cross join lateral (
       select
