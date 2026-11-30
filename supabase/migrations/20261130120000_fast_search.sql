@@ -1,11 +1,13 @@
 -- Faster list search (same results as 20261126170000, just quick on 100k+ products).
 --
--- Two fixes:
+-- Three fixes:
 --   1. For TYPED items (no aisle), the aisle word used to come out as '' instead of null, and
 --      "category ilike '%%'" matched EVERY product. Every search then checked all products one by
 --      one and timed out once the full scrape filled the database. Now an empty aisle is null.
 --   2. "name matches OR aisle matches" is split into two separate lookups (combined with UNION),
 --      so each one can use its own trigram index instead of scanning the whole table.
+--   3. "materialized" makes the database work out each item's word patterns once, instead of
+--      re-doing it for every one of the thousands of candidate products.
 --
 -- This file is now the current definition of search_list; it re-runs on every migration.
 
@@ -33,7 +35,7 @@ stable
 security invoker
 set search_path = public, extensions
 as $$
-  with q as (
+  with q as materialized (   -- Fix 3: work out each item's word patterns ONCE, not once per product
     select
       qq.idx::int as idx,
       lower(trim(qq.q)) as q,
@@ -42,7 +44,7 @@ as $$
     from unnest(queries[1:50]) with ordinality as qq (q, idx)
     where length(trim(qq.q)) > 0
   ),
-  q2 as (
+  q2 as materialized (
     select
       q.*,
       public.word_patterns(coalesce(q.kind, ''), false) as kind_pats,
