@@ -262,7 +262,7 @@ as $$
     from public.products pr
     cross join input
     where pr.in_stock
-      and length(input.typed) >= 2
+      and length(input.typed) >= 3                                            -- 2 letters match ~10k products
       and (input.typed <% pr.name or pr.name ilike '%' || input.typed || '%')  -- trigram index
   ),
   grouped as (
