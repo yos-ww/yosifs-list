@@ -33,10 +33,35 @@ as $$
   select coalesce(array_agg(distinct f.w), '{}')
   from (
     select regexp_replace(regexp_replace(btrim(w, '.'), 'oes$', 'o'), 's$', '') as w
-    from unnest(regexp_split_to_array(lower(coalesce(t, '')), '[^a-z0-9.]+')) as w
+    from unnest(regexp_split_to_array(
+      -- "360 ml" → "360ml", "1.1 kg" → "1.1kg", so sizes compare the same however they're written
+      regexp_replace(lower(coalesce(t, '')),
+        '(\d)\s+(ml|ltrs?|litres?|liters?|l|kg|gms?|gr|g|pcs|pc|pieces|piece)\M', '\1\2', 'g'),
+      '[^a-z0-9.]+')) as w
   ) f
-  where length(f.w) > 0
+  where length(f.w) > 1 or f.w ~ '\d'
 $$;
+
+-- Filler words that stores add or leave out ("Kinza Diet Cola Carbonated Drin Can 360ml" vs
+-- "Kinza Diet Cola 360ml"). Ignored when deciding whether two names are the same product.
+create or replace function public.noise_words()
+returns text[]
+language sql
+immutable
+as $$
+  select array[
+    'approx', 'approximately', 'carbonated', 'carb', 'carb.drnk', 'drink', 'drin', 'drnk', 'csd',
+    'can', 'tin', 'bottle', 'jar', 'pack', 'bag', 'pc', 'pcs', 'piece', 'x', 'per', 'with', 'and',
+    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh'
+  ]
+$$;
+
+-- A size word like '360ml' or '1.2kg'.
+create or replace function public.is_size_word(w text)
+returns boolean
+language sql
+immutable
+as $$ select w ~ '^\d+(\.\d+)?(ml|ltrs?|litres?|liters?|l|kg|gms?|gr|g)$' $$;
 
 -- "Variant" words: if a product's name or aisle has one of these and you didn't type it, it's
 -- probably not the plain thing you meant. Written in folded form (no plural s), e.g. 'chip', 'frie'.
@@ -123,7 +148,7 @@ create or replace function public.match_rules_version()
 returns int
 language sql
 immutable
-as $$ select 3 $$;
+as $$ select 4 $$;
 
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
 -- update below recalculates rows made with older rules (only runs after a version bump do real work).
@@ -132,7 +157,8 @@ alter table public.products
   add column if not exists words       text[],
   add column if not exists aisle_words text[],
   add column if not exists variants    text[],
-  add column if not exists plain_base  real;
+  add column if not exists plain_base  real,
+  add column if not exists dept_words  text[];
 
 create or replace function public.products_fill_match_columns()
 returns trigger
@@ -143,6 +169,7 @@ begin
   new.aisle_words := public.name_words(split_part(coalesce(new.category, ''), ' / ', 2));
   new.variants    := public.product_variants(new.name, new.category);
   new.plain_base  := public.product_plain_base(new.name, new.category, new.size);
+  new.dept_words  := public.name_words(split_part(coalesce(new.category, ''), ' / ', 1));
   new.match_version := public.match_rules_version();
   return new;
 end;
@@ -160,6 +187,7 @@ update public.products set
   aisle_words = public.name_words(split_part(coalesce(category, ''), ' / ', 2)),
   variants    = public.product_variants(name, category),
   plain_base  = public.product_plain_base(name, category, size),
+  dept_words  = public.name_words(split_part(coalesce(category, ''), ' / ', 1)),
   match_version = public.match_rules_version()
 where match_version is distinct from public.match_rules_version();
 -- Tidy up after rewriting rows (quick when there's nothing to do) and refresh the planner's statistics.
@@ -336,9 +364,13 @@ $$;
 --     same-aisle alternatives are found with an index on the aisle words. Generic aisle words like
 --     "fresh" are ignored, so potatoes don't pull in fresh milk. Candidates come from the word-list
 --     index: the same product has all of your real (non-size) words or all but one; alternatives are
---     in the same aisle and share two of your real words (or the only one, e.g. other potatoes).
+--     in the same aisle or department and share two of your real words (one if you only have one or
+--     two). Filler words (carbonated, can, approx…: noise_words()) are ignored when comparing names,
+--     and the same size is preferred.
 create index if not exists products_aisle_words_idx on public.products using gin (aisle_words);
 create index if not exists products_words_idx on public.products using gin (words);
+create index if not exists products_dept_words_idx on public.products using gin (dept_words);
+create index if not exists products_lower_name_idx on public.products (lower(name));
 
 create or replace function public.search_list(
   queries   text[],
@@ -374,17 +406,32 @@ as $$
     from unnest(queries[1:50]) with ordinality as qq (q, idx)
     where length(trim(qq.q)) > 0
   ),
-  q2 as materialized (
+  q1 as materialized (
     select
       q.*,
+      -- real words: no filler ("Kinza Diet Cola Carbonated Drin Can 360ml" → {kinza, diet, cola, 360ml})
+      array(select w from unnest(q.qwords) w where not w = any(public.noise_words())) as real_words,
       -- aisle words without generic ones ("fresh vegetables" → {vegetable})
       array(select w from unnest(public.name_words(coalesce(q.kind, ''))) w
             where w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')) as kind_words,
-      -- name words that aren't sizes ("potato 1kg" → {potato}); alternatives must share one
-      array(select w from unnest(q.qwords) w where w !~ '\d') as key_words,
+      -- department of the picked product (e.g. {beverage}), for alternatives across differently named aisles
+      case when q.kind is not null then
+        (select array(select w from unnest(p.dept_words) w
+                      where w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general'))
+           from public.products p where lower(p.name) = lower(trim(q.q)) limit 1)
+      end as dept,
       case when q.kind is null then 0.5 else 0.75 end as main_min
     from q
     where cardinality(q.qwords) > 0
+  ),
+  q2 as materialized (
+    select
+      q1.*,
+      -- real words that aren't sizes ("potato egypt 500g" → {potato, egypt})
+      array(select w from unnest(q1.real_words) w where w !~ '\d') as key_words,
+      (select w from unnest(q1.real_words) w where public.is_size_word(w) limit 1) as qsize
+    from q1
+    where cardinality(q1.real_words) > 0
   )
   select
     q2.idx, s.store_id, s.id, s.name, s.size, s.category,
@@ -402,15 +449,17 @@ as $$
        where c.words @> (case when cardinality(q2.key_words) > 1
                               then array_remove(q2.key_words, skip_w) else q2.key_words end)
       union
-      -- Alternatives: same aisle, sharing two of your real words (or the only one).
+      -- Alternatives: same aisle or department, sharing two of your real words (one if you have
+      -- only one or two, e.g. "Potato Egypt" → other potatoes).
       select c.id
         from unnest(q2.key_words) with ordinality as k1 (w, i)
         cross join unnest(q2.key_words) with ordinality as k2 (w, i)
         join public.products c
-          on c.aisle_words && q2.kind_words                        -- GIN index (aisle words)
-         and c.words @> array[k1.w, k2.w]                          -- GIN index (pair of words)
-       where cardinality(q2.kind_words) > 0
-         and (k1.i < k2.i or (cardinality(q2.key_words) = 1 and k1.i = 1 and k2.i = 1))
+          on (c.aisle_words && q2.kind_words or c.dept_words && q2.dept)   -- GIN indexes
+         and c.words @> (case when cardinality(q2.key_words) <= 2 then array[k1.w]
+                              else array[k1.w, k2.w] end)                  -- GIN index (words)
+       where q2.kind is not null
+         and (k1.i < k2.i or (cardinality(q2.key_words) <= 2 and k1.i = k2.i))
       union
       -- Names that are only sizes/numbers: fall back to the fuzzy name match.     (trigram index)
       select c.id from public.products c
@@ -419,14 +468,17 @@ as $$
     join public.products p on p.id = cand.id
     cross join lateral (
       select
-        (select count(*) from unnest(q2.qwords) w where w = any(p.words))::real
-          / cardinality(q2.qwords) as in_name,
-        (select count(*) from unnest(q2.qwords) w where w = any(p.aisle_words))::real
-          / cardinality(q2.qwords) as in_category,
+        -- share of your real words found in this product's name
+        (select count(*) from unnest(q2.real_words) w where w = any(p.words))::real
+          / cardinality(q2.real_words) as in_name,
+        (select count(*) from unnest(q2.real_words) w where w = any(p.aisle_words))::real
+          / cardinality(q2.real_words) as in_category,
         case when cardinality(q2.kind_words) > 0 then
           (select count(*) from unnest(q2.kind_words) w where w = any(p.aisle_words))::real
             / cardinality(q2.kind_words)
         else 0 end as in_kind,
+        coalesce(p.dept_words && q2.dept, false) as in_dept,
+        coalesce(q2.qsize = any(p.words), false) as same_size,
         word_similarity(q2.q, p.name) as fuzzy,
         -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
         least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
@@ -441,11 +493,13 @@ as $$
         (case when m.in_name >= q2.main_min
                    and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))
               then m.in_name + 0.4 * m.in_category + 0.2 * m.fuzzy - 0.6 * m.extra_vars
-              else 0.5 * m.fuzzy - 0.1 * m.extra_vars   -- alternatives: most similar first
+                   + case when m.same_size then 0.3 else 0 end      -- same size preferred
+              else 0.5 * m.fuzzy - 0.1 * m.extra_vars + 0.2 * m.in_kind
+                   + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
          end)::real as score
     ) sc
     where p.in_stock
-      and (m.in_name >= q2.main_min or m.in_kind >= 0.5)
+      and (m.in_name >= q2.main_min or m.in_kind >= 0.5 or m.in_dept)
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
   order by q2.idx, s.store_id, s.rn;
