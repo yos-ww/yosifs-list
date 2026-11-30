@@ -74,12 +74,18 @@ returns text[]
 language sql
 immutable
 as $$
+  -- Work out the words once (x), then check each variant word against them.
   select coalesce(array_agg(distinct v), '{}')
-  from unnest(public.variant_words()) as v
-  where v = any(public.name_words(pname)
-                || public.name_words(split_part(coalesce(pcategory, ''), ' / ', 2)))
+  from (
+    select
+      public.name_words(pname) || public.name_words(split_part(coalesce(pcategory, ''), ' / ', 2)) as w,
+      public.name_words(split_part(coalesce(pcategory, ''), ' / ', 1)) as dept
+    offset 0                                   -- keeps x as one step (not re-done per variant word)
+  ) x
+  cross join unnest(public.variant_words()) as v
+  where v = any(x.w)
      or (v in ('frozen', 'snack', 'candy', 'chocolate', 'baby', 'canned', 'diet', 'protein')
-         and v = any(public.name_words(split_part(coalesce(pcategory, ''), ' / ', 1))))
+         and v = any(x.dept))
 $$;
 
 -- The part of the score that doesn't depend on what was typed: fresh departments up,
