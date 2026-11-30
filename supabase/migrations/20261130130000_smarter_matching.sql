@@ -11,10 +11,10 @@
 -- Plus: products sold under the same name at more stores rank higher (+0.15 per store).
 --
 -- Speed: everything that doesn't depend on what was typed is worked out ONCE per product and stored
--- in four generated columns (words, aisle_words, variants, plain_base), updated automatically when the
+-- in four columns (words, aisle_words, variants, plain_base), filled in by a trigger whenever the
 -- scraper writes a product. Each search then only does quick comparisons.
--- ⚠ If you change name_words / variant_words / product_variants / product_plain_base, the stored
---   columns keep their old values: drop the four columns in a new migration so they're rebuilt.
+-- ⚠ If you change name_words / variant_words / product_variants / product_plain_base, add
+--   "update public.products set words = null;" to a new migration so every row is recalculated.
 --
 -- Used by pick_product() (the product a typed word turns into on the list) and by the dropdown.
 -- The dropdown's "N stores" now counts stores with near-identical names (75% of words), the same
@@ -108,13 +108,41 @@ as $$
   from x, sz
 $$;
 
--- Stored once per product (one table rewrite the first time this runs; later runs skip it).
+-- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
+-- update below fills in any rows that don't have them yet (only the first run does real work).
 alter table public.products
-  add column if not exists words       text[] generated always as (public.name_words(name)) stored,
-  add column if not exists aisle_words text[] generated always as
-    (public.name_words(split_part(coalesce(category, ''), ' / ', 2))) stored,
-  add column if not exists variants    text[] generated always as (public.product_variants(name, category)) stored,
-  add column if not exists plain_base  real   generated always as (public.product_plain_base(name, category, size)) stored;
+  add column if not exists words       text[],
+  add column if not exists aisle_words text[],
+  add column if not exists variants    text[],
+  add column if not exists plain_base  real;
+
+create or replace function public.products_fill_match_columns()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.words       := public.name_words(new.name);
+  new.aisle_words := public.name_words(split_part(coalesce(new.category, ''), ' / ', 2));
+  new.variants    := public.product_variants(new.name, new.category);
+  new.plain_base  := public.product_plain_base(new.name, new.category, new.size);
+  return new;
+end;
+$$;
+
+drop trigger if exists products_fill_match_columns on public.products;
+create trigger products_fill_match_columns
+  before insert or update of name, category, size on public.products
+  for each row execute function public.products_fill_match_columns();
+
+-- One-off fill for existing rows (124k products take a few minutes, so lift the time limit here only).
+set statement_timeout = 0;
+update public.products set
+  words       = public.name_words(name),
+  aisle_words = public.name_words(split_part(coalesce(category, ''), ' / ', 2)),
+  variants    = public.product_variants(name, category),
+  plain_base  = public.product_plain_base(name, category, size)
+where words is null;
+reset statement_timeout;
 
 -- The full plainness score for one product, given the typed words (name_words of what was typed).
 -- With prefix_last, the last typed word may be unfinished ("mil") and matches words starting with it.
