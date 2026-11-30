@@ -327,11 +327,16 @@ as $$
   select lower(coalesce(t, '')) ~ '(\d\s*(ml|ltr|l|kg|gm|g)?\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
 $$;
 
--- search_list, same as 20261130120000_fast_search.sql except: a product at another store only counts
--- as "the same product" if its name has no extra variant word (sweet, bites, chocolate…) and it isn't
--- a multipack when yours isn't (or the other way round). Such look-alikes become alternatives
--- ("N more") instead. For typed words, extra variant words lower the score.
--- This is now the current definition of search_list.
+-- search_list, current definition. Compared with 20261130120000_fast_search.sql:
+--   • A product at another store only counts as "the same product" if its name has no extra variant
+--     word (sweet, bites, chocolate…) and it isn't a multipack when yours isn't (or the other way
+--     round). Such look-alikes become alternatives ("N more") instead. For typed words, extra
+--     variant words lower the score.
+--   • Faster: words are compared using the stored word lists (no text patterns per product), and
+--     same-aisle alternatives are found with an index on the aisle words. Generic aisle words like
+--     "fresh" are ignored, so potatoes don't pull in fresh milk.
+create index if not exists products_aisle_words_idx on public.products using gin (aisle_words);
+
 create or replace function public.search_list(
   queries   text[],
   per_store int    default 4,
@@ -360,7 +365,6 @@ as $$
     select
       qq.idx::int as idx,
       lower(trim(qq.q)) as q,
-      public.word_patterns(qq.q, false) as pats,
       public.name_words(qq.q) as qwords,
       public.is_multipack(qq.q) as qmulti,
       nullif(lower(trim(coalesce(kinds[qq.idx], ''))), '') as kind
@@ -370,12 +374,12 @@ as $$
   q2 as materialized (
     select
       q.*,
-      public.word_patterns(coalesce(q.kind, ''), false) as kind_pats,
-      (select w from unnest(regexp_split_to_array(coalesce(q.kind, ''), '\s+')) as w
-       where length(w) > 0
-       order by length(w) desc limit 1) as kind_key,
+      -- aisle words without generic ones ("fresh vegetables" → {vegetable})
+      array(select w from unnest(public.name_words(coalesce(q.kind, ''))) w
+            where w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')) as kind_words,
       case when q.kind is null then 0.5 else 0.75 end as main_min
     from q
+    where cardinality(q.qwords) > 0
   )
   select
     q2.idx, s.store_id, s.id, s.name, s.size, s.category,
@@ -392,20 +396,19 @@ as $$
        where q2.q <% c.name                                        -- trigram index (name)
       union
       select c.id from public.products c
-       where q2.kind_key is not null
-         and c.category ilike '%' || q2.kind_key || '%'            -- trigram index (category)
+       where cardinality(q2.kind_words) > 0
+         and c.aisle_words && q2.kind_words                        -- GIN index (aisle words)
     ) cand
     join public.products p on p.id = cand.id
     cross join lateral (
       select
-        (select count(*) from unnest(q2.pats) pat where p.name ~* pat)::real
-          / greatest(cardinality(q2.pats), 1) as in_name,
-        (select count(*) from unnest(q2.pats) pat where coalesce(p.category, '') ~* pat)::real
-          / greatest(cardinality(q2.pats), 1) as in_category,
-        case when cardinality(q2.kind_pats) > 0 then
-          (select count(*) from unnest(q2.kind_pats) pat
-            where split_part(coalesce(p.category, ''), ' / ', 2) ~* pat)::real
-            / cardinality(q2.kind_pats)
+        (select count(*) from unnest(q2.qwords) w where w = any(p.words))::real
+          / cardinality(q2.qwords) as in_name,
+        (select count(*) from unnest(q2.qwords) w where w = any(p.aisle_words))::real
+          / cardinality(q2.qwords) as in_category,
+        case when cardinality(q2.kind_words) > 0 then
+          (select count(*) from unnest(q2.kind_words) w where w = any(p.aisle_words))::real
+            / cardinality(q2.kind_words)
         else 0 end as in_kind,
         word_similarity(q2.q, p.name) as fuzzy,
         -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
