@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { searchTerm, splitSize, withSize } from "@/lib/listItems";
-import { useHydrated, useListItems } from "@/lib/listStore";
+import { lookupProduct, searchTerm, splitSize, withSize } from "@/lib/listItems";
+import { updateListItem, useHydrated, useListItems } from "@/lib/listStore";
 import {
   buildReceipts,
   cheapestComplete,
@@ -34,26 +34,54 @@ export default function Receipts() {
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
+  // Items saved as plain words (lists from before Nov 30, or a lookup that failed) are first turned
+  // into one product each, like newly typed words, so every store is compared on the same product
+  // (and the slower plain-word search is avoided). Each item is tried once per visit.
+  const [tried, setTried] = useState<ReadonlySet<string>>(() => new Set());
+  const upgradeKey = hydrated
+    ? JSON.stringify(items.filter((i) => !i.kind && !tried.has(i.id)).map((i) => [i.id, i.query]))
+    : "[]";
+
+  useEffect(() => {
+    const todo = JSON.parse(upgradeKey) as [string, string][];
+    if (todo.length === 0) return;
+    Promise.all(
+      todo.map(([id, query]) =>
+        lookupProduct(query)
+          .then((found) => found && updateListItem(id, found))
+          .catch(() => {}), // no match or offline: it stays as typed words
+      ),
+    ).finally(() => setTried((t) => new Set([...t, ...todo.map(([id]) => id)])));
+  }, [upgradeKey]);
+
   // Only search again when the items themselves change (not when a quantity changes).
   const queriesKey = JSON.stringify(items.map((i) => [searchTerm(i), i.kind ?? null]));
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || upgradeKey !== "[]") return; // wait until plain words are turned into products
     const parsed = JSON.parse(queriesKey) as [string, string | null][];
     if (parsed.length === 0) return;
     const queries = parsed.map(([q]) => q);
     const kinds = parsed.map(([, k]) => k);
     const ctrl = new AbortController();
-    Promise.all([
-      select<Store>("stores", "id,name", ctrl.signal),
-      rpc<Match[]>("search_list", { queries, per_store: 5, kinds }, ctrl.signal),
-    ])
+    const load = () =>
+      Promise.all([
+        select<Store>("stores", "id,name", ctrl.signal),
+        rpc<Match[]>("search_list", { queries, per_store: 5, kinds }, ctrl.signal),
+      ]);
+    // One automatic retry after a short pause, so a single slow moment in the database
+    // doesn't show "Couldn't load prices" (people only see it if the retry fails too).
+    load()
+      .catch((e) => {
+        if (ctrl.signal.aborted) throw e;
+        return new Promise((r) => setTimeout(r, 1000)).then(load);
+      })
       .then(([stores, matches]) => setData({ key: queriesKey, stores, matches }))
       .catch(() => {
         if (!ctrl.signal.aborted) setFailed(queriesKey);
       });
     return () => ctrl.abort();
-  }, [hydrated, queriesKey, attempt]);
+  }, [hydrated, upgradeKey, queriesKey, attempt]);
 
   const receipts = useMemo(() => {
     if (!data || data.key !== queriesKey) return null;
