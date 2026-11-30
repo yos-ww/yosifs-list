@@ -96,7 +96,7 @@ $$;
 
 grant execute on function public.search_list(text[], int, text[]) to anon, authenticated;
 
--- Dropdown suggestions now also return the product's aisle ("kind"), e.g. 'rice'.
+-- Dropdown suggestions now also return the product's aisle ("kind"), e.g. 'rice'. (Superseded by 20261130130000_smarter_matching.sql.)
 drop function if exists public.suggest_products(text, int);
 create or replace function public.suggest_products(q text, max_results int default 6)
 returns table (
