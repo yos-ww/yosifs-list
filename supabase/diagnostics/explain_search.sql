@@ -1,38 +1,79 @@
--- Read-only per-item timings (temporary).
+-- Read-only plan for the 15-product receipts search (temporary).
 \timing on
 set search_path = public, extensions;
 select count(*) from search_list(array['warm up'], 5);
-\echo '== Baladna Long Life Milk Full Fat 1L =='
-select count(*) as rows, (select count(*) from products c where 'baladna long life milk full fat 1l' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('long life milk')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Baladna Long Life Milk Full Fat 1L')) w where w !~ '\d')) as aisle_cands from search_list(array['Baladna Long Life Milk Full Fat 1L'], 5, array['long life milk']);
-\echo '== Mazzraty Fresh Whole Chicken 900g =='
-select count(*) as rows, (select count(*) from products c where 'mazzraty fresh whole chicken 900g' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('chicken poultry')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Mazzraty Fresh Whole Chicken 900g')) w where w !~ '\d')) as aisle_cands from search_list(array['Mazzraty Fresh Whole Chicken 900g'], 5, array['chicken poultry']);
-\echo '== Potato 1kg =='
-select count(*) as rows, (select count(*) from products c where 'potato 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('fresh vegetables')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Potato 1kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Potato 1kg'], 5, array['fresh vegetables']);
-\echo '== Banana 1Kg =='
-select count(*) as rows, (select count(*) from products c where 'banana 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('fresh fruits')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Banana 1Kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Banana 1Kg'], 5, array['fresh fruits']);
-\echo '== Onion Brown 1kg =='
-select count(*) as rows, (select count(*) from products c where 'onion brown 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('fresh vegetables')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Onion Brown 1kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Onion Brown 1kg'], 5, array['fresh vegetables']);
-\echo '== Lotus Jasmine Rice 5kg =='
-select count(*) as rows, (select count(*) from products c where 'lotus jasmine rice 5kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('rice')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Lotus Jasmine Rice 5kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Lotus Jasmine Rice 5kg'], 5, array['rice']);
-\echo '== Al Bayyad Fresh Eggs 15 pcs =='
-select count(*) as rows, (select count(*) from products c where 'al bayyad fresh eggs 15 pcs' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('eggs')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Al Bayyad Fresh Eggs 15 pcs')) w where w !~ '\d')) as aisle_cands from search_list(array['Al Bayyad Fresh Eggs 15 pcs'], 5, array['eggs']);
-\echo '== Sis Raw Sugar 1Kg =='
-select count(*) as rows, (select count(*) from products c where 'sis raw sugar 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('sugar sweeteners')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Sis Raw Sugar 1Kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Sis Raw Sugar 1Kg'], 5, array['sugar sweeteners']);
-\echo '== Orima Sunflower Oil 1.8L =='
-select count(*) as rows, (select count(*) from products c where 'orima sunflower oil 1.8l' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('cooking oil')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Orima Sunflower Oil 1.8L')) w where w !~ '\d')) as aisle_cands from search_list(array['Orima Sunflower Oil 1.8L'], 5, array['cooking oil']);
-\echo '== Lipton Yellow Label Tea 900g =='
-select count(*) as rows, (select count(*) from products c where 'lipton yellow label tea 900g' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('tea')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Lipton Yellow Label Tea 900g')) w where w !~ '\d')) as aisle_cands from search_list(array['Lipton Yellow Label Tea 900g'], 5, array['tea']);
-\echo '== President Butter Unsalted 400g =='
-select count(*) as rows, (select count(*) from products c where 'president butter unsalted 400g' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('butter')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('President Butter Unsalted 400g')) w where w !~ '\d')) as aisle_cands from search_list(array['President Butter Unsalted 400g'], 5, array['butter']);
-\echo '== Awafi Yoghurt Full Fat 2kg =='
-select count(*) as rows, (select count(*) from products c where 'awafi yoghurt full fat 2kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('yoghurts labneh')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Awafi Yoghurt Full Fat 2kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Awafi Yoghurt Full Fat 2kg'], 5, array['yoghurts labneh']);
-\echo '== Carrot 1kg =='
-select count(*) as rows, (select count(*) from products c where 'carrot 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('fresh vegetables')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Carrot 1kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Carrot 1kg'], 5, array['fresh vegetables']);
-\echo '== Apple Royal Gala 1Kg =='
-select count(*) as rows, (select count(*) from products c where 'apple royal gala 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('fresh fruits')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Apple Royal Gala 1Kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Apple Royal Gala 1Kg'], 5, array['fresh fruits']);
-\echo '== Tomato Roma 1kg =='
-select count(*) as rows, (select count(*) from products c where 'tomato roma 1kg' <% c.name) as name_cands, (select count(*) from products c where c.aisle_words && array(select w from unnest(name_words('fresh fruits')) w where w not in ('fresh','food','other','and','product','item','general')) and c.words && array(select w from unnest(name_words('Tomato Roma 1kg')) w where w !~ '\d')) as aisle_cands from search_list(array['Tomato Roma 1kg'], 5, array['fresh fruits']);
-\echo '== typed milk =='
-select count(*) from search_list(array['milk'], 5);
-\echo '== typed water =='
-select count(*) from search_list(array['water'], 5);
+explain (analyze, buffers, costs off)
+  with q as materialized (
+    select
+      qq.idx::int as idx,
+      lower(trim(qq.q)) as q,
+      public.name_words(qq.q) as qwords,
+      public.is_multipack(qq.q) as qmulti,
+      nullif(lower(trim(coalesce((array['long life milk','chicken poultry','fresh vegetables','fresh fruits','fresh vegetables','rice','eggs','sugar sweeteners','cooking oil','tea','butter','yoghurts labneh','fresh vegetables','fresh fruits','fresh fruits'])[qq.idx], ''))), '') as kind
+    from unnest(array['Baladna Long Life Milk Full Fat 1L','Mazzraty Fresh Whole Chicken 900g','Potato 1kg','Banana 1Kg','Onion Brown 1kg','Lotus Jasmine Rice 5kg','Al Bayyad Fresh Eggs 15 pcs','Sis Raw Sugar 1Kg','Orima Sunflower Oil 1.8L','Lipton Yellow Label Tea 900g','President Butter Unsalted 400g','Awafi Yoghurt Full Fat 2kg','Carrot 1kg','Apple Royal Gala 1Kg','Tomato Roma 1kg']) with ordinality as qq (q, idx)
+    where length(trim(qq.q)) > 0
+  ),
+  q2 as materialized (
+    select
+      q.*,
+      -- aisle words without generic ones ("fresh vegetables" → {vegetable})
+      array(select w from unnest(public.name_words(coalesce(q.kind, ''))) w
+            where w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')) as kind_words,
+      -- name words that aren't sizes ("potato 1kg" → {potato}); alternatives must share one
+      array(select w from unnest(q.qwords) w where w !~ '\d') as key_words,
+      case when q.kind is null then 0.5 else 0.75 end as main_min
+    from q
+    where cardinality(q.qwords) > 0
+  )
+  select
+    q2.idx, s.store_id, s.id, s.name, s.size, s.category,
+    s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main
+  from q2
+  cross join lateral (
+    select p.id, p.store_id, p.name, p.size, p.category, p.price_qar, p.image_url, p.source_url,
+      sc.score, sc.is_main,
+      row_number() over (
+        partition by p.store_id order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
+      ) as rn
+    from (
+      select c.id from public.products c
+       where q2.q <% c.name                                        -- trigram index (name)
+      union
+      select c.id from public.products c
+       where cardinality(q2.kind_words) > 0
+         and c.aisle_words && q2.kind_words                        -- GIN index (aisle words)
+         and c.words && q2.key_words                               -- GIN index (shares a real word)
+    ) cand
+    join public.products p on p.id = cand.id
+    cross join lateral (
+      select
+        (select count(*) from unnest(q2.qwords) w where w = any(p.words))::real
+          / cardinality(q2.qwords) as in_name,
+        (select count(*) from unnest(q2.qwords) w where w = any(p.aisle_words))::real
+          / cardinality(q2.qwords) as in_category,
+        case when cardinality(q2.kind_words) > 0 then
+          (select count(*) from unnest(q2.kind_words) w where w = any(p.aisle_words))::real
+            / cardinality(q2.kind_words)
+        else 0 end as in_kind,
+        word_similarity(q2.q, p.name) as fuzzy,
+        -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
+        least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
+                   where v = any(p.words) and not v = any(q2.qwords)))::real as extra_vars,
+        (q2.kind is not null                                       -- only checked for picked products
+         and public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff
+    ) m
+    cross join lateral (
+      select
+        (m.in_name >= q2.main_min
+         and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))) as is_main,
+        (case when m.in_name >= q2.main_min
+                   and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))
+              then m.in_name + 0.4 * m.in_category + 0.2 * m.fuzzy - 0.6 * m.extra_vars
+              else 0.5 * m.fuzzy - 0.1 * m.extra_vars   -- alternatives: most similar first
+         end)::real as score
+    ) sc
+    where p.in_stock
+      and (m.in_name >= q2.main_min or m.in_kind >= 0.5)
+  ) s
+  where s.rn <= 5
+  order by q2.idx, s.store_id, s.rn;
