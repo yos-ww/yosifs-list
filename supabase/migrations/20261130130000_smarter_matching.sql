@@ -52,7 +52,13 @@ as $$
   select array[
     'approx', 'approximately', 'carbonated', 'carb', 'carb.drnk', 'drink', 'drin', 'drnk', 'csd',
     'can', 'tin', 'bottle', 'jar', 'pack', 'bag', 'pc', 'pcs', 'piece', 'x', 'per', 'with', 'and',
-    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh'
+    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh',
+    -- where it was grown or made ("Potato Egypt" is still potatoes)
+    'import', 'imported', 'local', 'egypt', 'jordan', 'lebanon', 'syria', 'iran', 'india', 'pakistan',
+    'ksa', 'saudi', 'oman', 'qatar', 'uae', 'kuwait', 'bahrain', 'turkey', 'china', 'kenya',
+    'ethiopia', 'ecuador', 'colombia', 'philippine', 'vietnam', 'thailand', 'sri', 'lanka',
+    'australia', 'zealand', 'usa', 'uk', 'holland', 'netherland', 'spain', 'italy', 'france',
+    'greece', 'morocco', 'tunisia', 'chile', 'peru', 'brazil', 'argentina', 'mexico', 'yemen'
   ]
 $$;
 
