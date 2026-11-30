@@ -477,6 +477,12 @@ as $$
         -- share of your real words found in this product's name
         (select count(*) from unnest(q2.real_words) w where w = any(p.words))::real
           / cardinality(q2.real_words) as in_name,
+        -- how much the two names share, counted both ways (Dice): "Potato Sticks 500g" adds words
+        -- that "Potato 500g" doesn't have, so it isn't the same product
+        2.0 * (select count(*) from unnest(q2.real_words) w where w = any(p.words))::real
+          / (cardinality(q2.real_words)
+             + greatest(1, (select count(*) from unnest(p.words) w where not w = any(public.noise_words()))))
+          as shared,
         (select count(*) from unnest(q2.real_words) w where w = any(p.aisle_words))::real
           / cardinality(q2.real_words) as in_category,
         case when cardinality(q2.kind_words) > 0 then
@@ -493,11 +499,15 @@ as $$
          and public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff
     ) m
     cross join lateral (
+      -- Same product? Typed words: at least half of them in the name. Picked products: the names
+      -- share 75% of their real words (both ways), no extra variant word, and same multipack-ness.
+      select case when q2.kind is null then m.in_name >= q2.main_min
+                  else m.shared >= 0.75 and m.extra_vars = 0 and not m.multi_diff end as ok
+    ) mm
+    cross join lateral (
       select
-        (m.in_name >= q2.main_min
-         and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))) as is_main,
-        (case when m.in_name >= q2.main_min
-                   and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))
+        mm.ok as is_main,
+        (case when mm.ok
               then m.in_name + 0.4 * m.in_category + 0.2 * m.fuzzy - 0.6 * m.extra_vars
                    + case when m.same_size then 0.3 else 0 end      -- same size preferred
               else 0.5 * m.fuzzy - 0.1 * m.extra_vars + 0.2 * m.in_kind
@@ -505,7 +515,7 @@ as $$
          end)::real as score
     ) sc
     where p.in_stock
-      and (m.in_name >= q2.main_min or m.in_kind >= 0.5 or m.in_dept)
+      and (mm.ok or m.in_kind >= 0.5 or m.in_dept)
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
   order by q2.idx, s.store_id, s.rn;
