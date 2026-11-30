@@ -334,8 +334,9 @@ $$;
 --     variant words lower the score.
 --   • Faster: words are compared using the stored word lists (no text patterns per product), and
 --     same-aisle alternatives are found with an index on the aisle words. Generic aisle words like
---     "fresh" are ignored, so potatoes don't pull in fresh milk. Alternatives must also share a real
---     (non-size) word with your product, e.g. other potatoes, not every vegetable.
+--     "fresh" are ignored, so potatoes don't pull in fresh milk. Candidates come from the word-list
+--     index: the same product has all of your real (non-size) words or all but one; alternatives are
+--     in the same aisle and share two of your real words (or the only one, e.g. other potatoes).
 create index if not exists products_aisle_words_idx on public.products using gin (aisle_words);
 create index if not exists products_words_idx on public.products using gin (words);
 
@@ -396,13 +397,24 @@ as $$
         partition by p.store_id order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
       ) as rn
     from (
-      select c.id from public.products c
-       where q2.q <% c.name                                        -- trigram index (name)
+      -- Same product: has all of your real (non-size) words, or all but one.     (GIN index on words)
+      select c.id from public.products c, unnest(q2.key_words) as skip_w
+       where c.words @> (case when cardinality(q2.key_words) > 1
+                              then array_remove(q2.key_words, skip_w) else q2.key_words end)
       union
-      select c.id from public.products c
+      -- Alternatives: same aisle, sharing two of your real words (or the only one).
+      select c.id
+        from unnest(q2.key_words) with ordinality as k1 (w, i)
+        cross join unnest(q2.key_words) with ordinality as k2 (w, i)
+        join public.products c
+          on c.aisle_words && q2.kind_words                        -- GIN index (aisle words)
+         and c.words @> array[k1.w, k2.w]                          -- GIN index (pair of words)
        where cardinality(q2.kind_words) > 0
-         and c.aisle_words && q2.kind_words                        -- GIN index (aisle words)
-         and c.words && q2.key_words                               -- GIN index (shares a real word)
+         and (k1.i < k2.i or (cardinality(q2.key_words) = 1 and k1.i = 1 and k2.i = 1))
+      union
+      -- Names that are only sizes/numbers: fall back to the fuzzy name match.     (trigram index)
+      select c.id from public.products c
+       where cardinality(q2.key_words) = 0 and q2.q <% c.name
     ) cand
     join public.products p on p.id = cand.id
     cross join lateral (
