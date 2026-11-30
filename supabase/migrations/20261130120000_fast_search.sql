@@ -61,7 +61,7 @@ as $$
   cross join lateral (
     select p.*, sc.score, sc.is_main,
       row_number() over (
-        partition by p.store_id order by sc.is_main desc, sc.score desc, p.price_qar asc
+        partition by p.store_id order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
       ) as rn
     from (
       -- Fix 2: two index-friendly lookups instead of one "or".
