@@ -65,7 +65,9 @@ as $$
     'baby', 'kid', 'mini', 'diet', 'protein', 'gluten', 'lactose', 'plant', 'alternative', 'almond',
     'soy', 'soya', 'oat', 'coconut', 'cherry', 'seafood', 'tuna', 'sardine', 'pea',
     -- added after the first before/after check (water → sparkling, tea → iced tea, butter → margarine…)
-    'sparkling', 'ice', 'margarine', 'beef', 'shredded', 'pizza', 'self', 'corn'
+    'sparkling', 'ice', 'margarine', 'beef', 'shredded', 'pizza', 'self', 'corn',
+    -- added after the receipts check (Monoprix "Potato Rissolee Diced")
+    'diced', 'sliced', 'cube', 'mash', 'mashed', 'hash', 'rissolee'
   ]
 $$;
 
@@ -107,7 +109,7 @@ as $$
   )
   select (
       case when x.top ~ '^(fruits|fresh|poultry|dairy|bakery|vegetables)' then 0.8 else 0 end
-    - case when x.txt ~ '(\d\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
+    - case when x.txt ~ '(\d\s*(ml|ltr|l|kg|gm|g)?\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
            then 0.5 else 0 end
     - case when sz.m is not null
             and sz.m[1]::numeric * case when sz.m[2] ~ '^(l|kg)' then 1000 else 1 end < 250
@@ -121,7 +123,7 @@ create or replace function public.match_rules_version()
 returns int
 language sql
 immutable
-as $$ select 2 $$;
+as $$ select 3 $$;
 
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
 -- update below recalculates rows made with older rules (only runs after a version bump do real work).
@@ -322,7 +324,7 @@ returns boolean
 language sql
 immutable
 as $$
-  select lower(coalesce(t, '')) ~ '(\d\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
+  select lower(coalesce(t, '')) ~ '(\d\s*(ml|ltr|l|kg|gm|g)?\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
 $$;
 
 -- search_list, same as 20261130120000_fast_search.sql except: a product at another store only counts
