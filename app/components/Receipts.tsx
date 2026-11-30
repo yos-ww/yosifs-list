@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { splitSize, withSize } from "@/lib/listItems";
+import { searchTerm, splitSize, withSize } from "@/lib/listItems";
 import { useHydrated, useListItems } from "@/lib/listStore";
 import {
   buildReceipts,
@@ -35,7 +35,7 @@ export default function Receipts() {
   const [attempt, setAttempt] = useState(0);
 
   // Only search again when the items themselves change (not when a quantity changes).
-  const queriesKey = JSON.stringify(items.map((i) => [i.query, i.kind ?? null]));
+  const queriesKey = JSON.stringify(items.map((i) => [searchTerm(i), i.kind ?? null]));
 
   useEffect(() => {
     if (!hydrated) return;

@@ -63,10 +63,12 @@ export default function ListBuilder() {
   }, [active]);
 
   const typed = parseEntry(text).query;
+  // Suggestions start at 3 letters: 2 letters match ~10,000 products, which is slow and not useful.
+  const MIN_SUGGEST = 3;
 
   // Ask the database for suggestions shortly after the user stops typing.
   useEffect(() => {
-    if (typed.length < 2) return;
+    if (typed.length < MIN_SUGGEST) return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       suggestProducts(typed, ctrl.signal)
@@ -79,7 +81,7 @@ export default function ListBuilder() {
     };
   }, [typed]);
 
-  const visible = menuOpen && typed.length >= 2 && suggest?.q === typed ? suggest.rows : [];
+  const visible = menuOpen && typed.length >= MIN_SUGGEST && suggest?.q === typed ? suggest.rows : [];
 
   /** Add to the list (or bump the quantity if it's already there). */
   function addToList(query: string, qty: number, product: ListItem["product"], kind?: string) {
@@ -98,9 +100,10 @@ export default function ListBuilder() {
     const item: ListItem = { id: newId(), query, qty, product, ...(kind ? { kind } : {}) };
     setListItems([...items, item]);
     if (!product) {
-      // Typed without picking: show it right away, fill in a photo once the database answers.
+      // Typed without picking: show it right away, then the database picks the plain everyday
+      // product for the word (with its aisle), and the results compare that product everywhere.
       lookupProduct(query)
-        .then((found) => found && updateListItem(item.id, { product: found }))
+        .then((found) => found && updateListItem(item.id, found))
         .catch(() => {}); // offline or no match: the item keeps its plain square
     }
   }

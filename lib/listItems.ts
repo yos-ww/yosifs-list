@@ -1,5 +1,4 @@
 import { rpc } from "./supabase";
-import type { Match } from "./results";
 
 /** One line on the user's grocery list. */
 export type ListItem = {
@@ -77,14 +76,29 @@ export function splitSize(name: string, size?: string | null): { name: string; s
   return rest ? { name: rest, size: s } : { name, size: "" };
 }
 
-/** Best product in the database for a query, for the photo + name on the list. */
-export async function lookupProduct(query: string): Promise<ListItem["product"]> {
-  const matches = await rpc<Match[]>("search_list", { queries: [query], per_store: 1 });
-  const best = matches
-    .filter((m) => m.image_url)
-    .sort((a, b) => b.score - a.score)[0];
+/**
+ * The product a typed word turns into (e.g. "milk" → "Baladna Long Life Milk Full Fat 1L"), chosen by
+ * the database's plain rules (pick_product), plus its aisle. The list then shows exactly the product
+ * the receipts compare, and every store is compared on that same product.
+ */
+export async function lookupProduct(
+  query: string,
+): Promise<{ product: NonNullable<ListItem["product"]>; kind?: string } | null> {
+  type Pick = { name: string; size: string | null; image_url: string | null; kind: string | null };
+  const ask = () => rpc<Pick[]>("pick_product", { q: query, max_results: 1 });
+  // One retry after a short pause: a single slow moment in the database shouldn't leave the
+  // item as plain words (which compares random small packs instead of one product).
+  const [best] = await ask().catch(() => new Promise((r) => setTimeout(r, 800)).then(ask));
   if (!best) return null;
-  return { id: String(best.product_id), name: best.name, size: best.size ?? "", image: best.image_url ?? "" };
+  return {
+    product: { id: best.name, name: best.name, size: best.size ?? "", image: best.image_url ?? "" },
+    ...(best.kind ? { kind: best.kind } : {}),
+  };
+}
+
+/** What to search for on the results page: the chosen product's name if there is one, else the typed words. */
+export function searchTerm(item: ListItem): string {
+  return item.kind && item.product ? item.product.name : item.query;
 }
 
 export function newId(): string {
