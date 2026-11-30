@@ -58,6 +58,25 @@ export function withSize(name: string, size?: string | null): string {
   return `${name} ${size}`;
 }
 
+/**
+ * Split off the size so it can be shown on its own line and never gets cut off:
+ * "Mazzraty Fresh Whole Chicken 1.2kg" + "1.2kg" → { name: "Mazzraty Fresh Whole Chicken", size: "1.2kg" }.
+ * If the size isn't at the end of the name, the name is left as it is.
+ */
+export function splitSize(name: string, size?: string | null): { name: string; size: string } {
+  const s = (size ?? "").trim();
+  if (!s) return { name, size: "" };
+  const squash = (x: string) => x.toLowerCase().replace(/\s+/g, "");
+  if (!squash(name).endsWith(squash(s))) return { name, size: s };
+  // Walk back from the end of the name until we've passed the size's characters (spaces may differ).
+  let keep = name.length;
+  for (let left = squash(s).length; keep > 0 && left > 0; keep--) {
+    if (!/\s/.test(name[keep - 1])) left--;
+  }
+  const rest = name.slice(0, keep).replace(/[\s,–-]+$/, "");
+  return rest ? { name: rest, size: s } : { name, size: "" };
+}
+
 /** Best product in the database for a query, for the photo + name on the list. */
 export async function lookupProduct(query: string): Promise<ListItem["product"]> {
   const matches = await rpc<Match[]>("search_list", { queries: [query], per_store: 1 });

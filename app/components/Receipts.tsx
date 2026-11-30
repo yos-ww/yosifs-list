@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { withSize } from "@/lib/listItems";
+import { splitSize, withSize } from "@/lib/listItems";
 import { useHydrated, useListItems } from "@/lib/listStore";
 import {
   buildReceipts,
@@ -281,38 +281,47 @@ function Line({
 }) {
   const isOpen = open === menuKey;
   const label = line.product ? withSize(line.product.name, line.product.size) : line.query;
+  const { name, size } = line.product
+    ? splitSize(line.product.name, line.product.size)
+    : { name: line.query, size: "" };
 
   return (
     <li data-alt-root className="group relative">
-      {/* Every row is the same height (room for 2 lines of name) so totals line up across receipts. */}
-      <div className="flex h-11 items-center gap-1.5 text-[13px]">
-        <span
-          title={label}
-          className={`line-clamp-2 min-w-0 flex-1 leading-[1.3] ${line.product ? "text-neutral-300" : "text-neutral-600"}`}
-        >
-          {line.qty > 1 && <span className="mr-1 text-neutral-500">{line.qty}×</span>}
-          {label}
-        </span>
-        {line.alternatives.length > 0 && (
-          // Always visible so people know they can pick another option.
-          <button
-            type="button"
-            onClick={() => onToggle(menuKey)}
-            aria-expanded={isOpen}
-            aria-label={`See ${line.alternatives.length} other option${line.alternatives.length === 1 ? "" : "s"} for ${line.query}`}
-            title="See other options"
-            className={`flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 py-px text-[10px] transition-colors ${
-              isOpen
-                ? "border-neutral-500 text-neutral-100"
-                : "border-neutral-800 text-neutral-500 hover:border-neutral-600 hover:text-neutral-200"
-            }`}
+      {/* Every row is the same height (2 lines of name + a size line) so totals line up across receipts. */}
+      <div className="flex h-16 items-start gap-2 pt-1 text-[13px]">
+        <div className="min-w-0 flex-1">
+          <span
+            title={label}
+            className={`line-clamp-2 leading-[1.3] ${line.product ? "text-neutral-300" : "text-neutral-600"}`}
           >
-            {line.alternatives.length} more
-            <span aria-hidden className={`inline-block transition-transform ${isOpen ? "rotate-180" : ""}`}>
-              ⌄
-            </span>
-          </button>
-        )}
+            {line.qty > 1 && <span className="mr-1 text-neutral-500">{line.qty}×</span>}
+            {name}
+          </span>
+          {/* Size on its own line so it never gets cut off, next to the "N more" button. */}
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-500">
+            {size && <span className="truncate">{size}</span>}
+            {line.alternatives.length > 0 && (
+              // Always visible so people know they can pick another option.
+              <button
+                type="button"
+                onClick={() => onToggle(menuKey)}
+                aria-expanded={isOpen}
+                aria-label={`See ${line.alternatives.length} other option${line.alternatives.length === 1 ? "" : "s"} for ${line.query}`}
+                title="See other options"
+                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 py-px text-[10px] transition-colors ${
+                  isOpen
+                    ? "border-neutral-500 text-neutral-100"
+                    : "border-neutral-800 text-neutral-500 hover:border-neutral-600 hover:text-neutral-200"
+                }`}
+              >
+                {line.alternatives.length} more
+                <span aria-hidden className={`inline-block transition-transform ${isOpen ? "rotate-180" : ""}`}>
+                  ⌄
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
         <span
           className={`shrink-0 text-right font-mono tabular-nums ${
             !line.product
