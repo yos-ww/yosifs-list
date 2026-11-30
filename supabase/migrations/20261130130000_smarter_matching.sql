@@ -10,10 +10,19 @@
 --   4. Normal pack:       multipacks (-0.5) and tiny packs under 250 ml/g (-0.4) go down.
 -- Plus: products sold under the same name at more stores rank higher (+0.15 per store).
 --
+-- Speed: everything that doesn't depend on what was typed is worked out ONCE per product and stored
+-- in four generated columns (words, aisle_words, variants, plain_base), updated automatically when the
+-- scraper writes a product. Each search then only does quick comparisons.
+-- ⚠ If you change name_words / variant_words / product_variants / product_plain_base, the stored
+--   columns keep their old values: drop the four columns in a new migration so they're rebuilt.
+--
 -- Used by pick_product() (the product a typed word turns into on the list) and by the dropdown.
 -- The dropdown's "N stores" now counts stores with near-identical names (75% of words), the same
 -- rule the receipts use, so the two numbers agree.
 -- Safe to re-run (the migrate workflow re-runs every file).
+
+-- An earlier draft of this file computed everything per search (too slow); remove it.
+drop function if exists public.plain_score(text[], boolean, text, text, text);
 
 -- Words of a name, lowercased, plurals folded the same way as word_patterns(): eggs→egg, tomatoes→tomato.
 create or replace function public.name_words(t text)
@@ -58,57 +67,80 @@ as $$
   ]
 $$;
 
--- The plainness score for one product (rules 1–4 above).
---   typed: the typed words (name_words of what was typed); with prefix_last, the last word may be
---          unfinished ("mil"), so it matches any word starting with it.
-create or replace function public.plain_score(
-  typed       text[],
-  prefix_last boolean,
-  pname       text,
-  pcategory   text,
-  psize       text
-)
+-- Variant words found in a product's name or aisle, plus its department if that's
+-- frozen / snacks / sweets / baby / canned / diet (e.g. "frozen food / poultry" → 'frozen').
+create or replace function public.product_variants(pname text, pcategory text)
+returns text[]
+language sql
+immutable
+as $$
+  select coalesce(array_agg(distinct v), '{}')
+  from unnest(public.variant_words()) as v
+  where v = any(public.name_words(pname)
+                || public.name_words(split_part(coalesce(pcategory, ''), ' / ', 2)))
+     or (v in ('frozen', 'snack', 'candy', 'chocolate', 'baby', 'canned', 'diet', 'protein')
+         and v = any(public.name_words(split_part(coalesce(pcategory, ''), ' / ', 1))))
+$$;
+
+-- The part of the score that doesn't depend on what was typed: fresh departments up,
+-- multipacks and tiny packs down (rules 2 and 4).
+create or replace function public.product_plain_base(pname text, pcategory text, psize text)
 returns real
 language sql
 immutable
 as $$
-  with w as (
+  with x as (
     select
-      public.name_words(pname) as nw,
-      public.name_words(split_part(coalesce(pcategory, ''), ' / ', 2)) as kw,       -- aisle, e.g. "fresh milk"
-      lower(split_part(coalesce(pcategory, ''), ' / ', 1)) as top,                   -- department
+      lower(split_part(coalesce(pcategory, ''), ' / ', 1)) as top,
       lower(coalesce(pname, '') || ' ' || coalesce(psize, '')) as txt
   ),
-  -- A word "was typed" if it equals a typed word (or starts with the unfinished last one).
-  t as (
-    select tw, (prefix_last and ord = cardinality(typed)) as is_prefix
-    from unnest(typed) with ordinality as x (tw, ord)
-  ),
   sz as (
-    select regexp_match(w.txt, '(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|kg|gms?|g)\M') as m from w
+    select regexp_match(x.txt, '(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|kg|gms?|g)\M') as m from x
   )
   select (
-    -- 1. right aisle
-    case when exists (select 1 from unnest(w.kw) k, t
-                      where k = t.tw or (t.is_prefix and k like t.tw || '%'))
-         then 1.0 else 0 end
-    -- 2. fresh first
-    + case when w.top ~ '^(fruits|fresh|poultry|dairy|bakery|vegetables)' then 0.8 else 0 end
-    -- 3. variants you didn't type (in the name or the aisle), and frozen/snack/baby/canned departments
-    - 0.6 * least(3,
-        (select count(*) from unnest(public.variant_words()) v
-          where v = any(w.nw || w.kw)
-            and not exists (select 1 from t where v = t.tw or v like t.tw || '%'))
-        + case when w.top ~ '(frozen|snack|candy|chocolate|baby|canned|special diet)'
-                and not exists (select 1 from t where w.top ~ ('\m' || t.tw)) then 1 else 0 end)
-    -- 4. multipacks and tiny packs
-    - case when w.txt ~ '(\d\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
+      case when x.top ~ '^(fruits|fresh|poultry|dairy|bakery|vegetables)' then 0.8 else 0 end
+    - case when x.txt ~ '(\d\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
            then 0.5 else 0 end
     - case when sz.m is not null
             and sz.m[1]::numeric * case when sz.m[2] ~ '^(l|kg)' then 1000 else 1 end < 250
            then 0.4 else 0 end
   )::real
-  from w, sz
+  from x, sz
+$$;
+
+-- Stored once per product (one table rewrite the first time this runs; later runs skip it).
+alter table public.products
+  add column if not exists words       text[] generated always as (public.name_words(name)) stored,
+  add column if not exists aisle_words text[] generated always as
+    (public.name_words(split_part(coalesce(category, ''), ' / ', 2))) stored,
+  add column if not exists variants    text[] generated always as (public.product_variants(name, category)) stored,
+  add column if not exists plain_base  real   generated always as (public.product_plain_base(name, category, size)) stored;
+
+-- The full plainness score for one product, given the typed words (name_words of what was typed).
+-- With prefix_last, the last typed word may be unfinished ("mil") and matches words starting with it.
+create or replace function public.plain_score(
+  typed       text[],
+  prefix_last boolean,
+  aisle_words text[],
+  variants    text[],
+  plain_base  real
+)
+returns real
+language sql
+immutable
+as $$
+  select (
+    -- 1. right aisle
+    case when exists (
+      select 1 from unnest(aisle_words) k, unnest(typed) with ordinality as t (tw, ord)
+      where k = t.tw or (prefix_last and t.ord = cardinality(typed) and k like t.tw || '%'))
+    then 1.0 else 0 end
+    -- 2 + 4. fresh department, pack size (stored)
+    + coalesce(plain_base, 0)
+    -- 3. variants you didn't type
+    - 0.6 * least(3, (select count(*) from unnest(variants) v
+                       where not exists (select 1 from unnest(typed) t where v like t || '%')))
+  )::real
 $$;
 
 -- The product a typed word turns into on the list, e.g. "milk" → "Baladna Long Life Milk Full Fat 1L".
@@ -136,12 +168,12 @@ as $$
       p.name, p.size, p.image_url, p.price_qar, p.store_id,
       split_part(coalesce(p.category, ''), ' / ', 2) as kind,
       lower(regexp_replace(p.name, '\s+', ' ', 'g')) as norm,
-      public.plain_score(input.tw, false, p.name, p.category, p.size) as plain
+      public.plain_score(input.tw, false, p.aisle_words, p.variants, p.plain_base) as plain
     from public.products p, input
     where p.in_stock
       and cardinality(input.pats) > 0
       and input.typed <% p.name                                          -- trigram index
-      and not exists (select 1 from unnest(input.pats) pat where p.name !~* pat)  -- every word
+      and p.words @> input.tw                                            -- every typed word (quick)
   ),
   grouped as (
     select
@@ -187,45 +219,46 @@ as $$
   hits as materialized (
     select
       pr.name as pname, pr.size as psize, pr.image_url as pimage,
-      pr.price_qar as pprice, pr.store_id as pstore, pr.category as pcat,
+      pr.price_qar as pprice, pr.store_id as pstore, pr.words as nw,
       split_part(coalesce(pr.category, ''), ' / ', 2) as pkind,
       lower(regexp_replace(pr.name, '\s+', ' ', 'g')) as norm,
-      public.name_words(pr.name) as nw
+      (select count(*) from unnest(input.pats) pat where pr.name ~* pat)::real
+        / greatest(cardinality(input.pats), 1) as in_name,
+      public.plain_score(input.tw, true, pr.aisle_words, pr.variants, pr.plain_base) as plain
     from public.products pr
     cross join input
     where pr.in_stock
       and length(input.typed) >= 2
       and (input.typed <% pr.name or pr.name ilike '%' || input.typed || '%')  -- trigram index
-      and (select count(*) from unnest(input.pats) pat where pr.name ~* pat)
-          >= 0.5 * greatest(cardinality(input.pats), 1)                       -- half the words
   ),
-  grouped as materialized (
+  grouped as (
     select
       h.norm, min(h.pname) as name, min(h.psize) as size, max(h.pimage) as image_url,
       min(h.pprice) as min_price, max(h.pprice) as max_price,
       count(distinct h.pstore)::int as exact_stores,
       mode() within group (order by h.pkind) as kind,
-      (select count(*) from unnest(input.pats) pat where min(h.pname) ~* pat)::real
-        / greatest(cardinality(input.pats), 1) as in_name,
-      max(public.plain_score(input.tw, true, h.pname, h.pcat, h.psize)) as plain
+      max(h.in_name) as in_name, max(h.plain) as plain
     from hits h
-    cross join input
-    group by h.norm, input.pats, input.tw
+    where h.in_name >= 0.5                                                -- half the words
+    group by h.norm
   ),
   top as materialized (
-    select g.*, (2 * g.in_name + g.plain + 0.15 * least(g.exact_stores, 5))::real as score
+    select g.*, (2 * g.in_name + g.plain + 0.15 * least(g.exact_stores, 5))::real as score,
+           public.name_words(g.name) as gw,
+           (public.name_words(split_part(lower(btrim(g.name)), ' ', 1)))[1] as first_word
     from grouped g
     order by score desc, g.exact_stores desc, g.min_price asc, g.name
     limit least(greatest(max_results, 1), 20)
   )
   select
     t.name, t.size, t.image_url, t.min_price, t.max_price,
-    -- Stores with a near-identical name: at least 75% of this product's words.
+    -- Stores with a near-identical name: at least 75% of this product's words
+    -- (only names sharing its first word, e.g. the brand, are checked, to stay quick).
     greatest(t.exact_stores, (
       select count(distinct h.pstore)::int
       from hits h
-      where cardinality(array(select unnest(h.nw) intersect select unnest(public.name_words(t.name))))
-            >= 0.75 * cardinality(public.name_words(t.name))
+      where (t.first_word is null or h.nw @> array[t.first_word])
+        and (select count(*) from unnest(t.gw) w where w = any(h.nw)) >= 0.75 * cardinality(t.gw)
     )) as store_count,
     t.score, t.kind
   from top t
