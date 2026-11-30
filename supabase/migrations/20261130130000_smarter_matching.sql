@@ -13,8 +13,8 @@
 -- Speed: everything that doesn't depend on what was typed is worked out ONCE per product and stored
 -- in four columns (words, aisle_words, variants, plain_base), filled in by a trigger whenever the
 -- scraper writes a product. Each search then only does quick comparisons.
--- ⚠ If you change name_words / variant_words / product_variants / product_plain_base, add
---   "update public.products set words = null;" to a new migration so every row is recalculated.
+-- ⚠ If you change name_words / variant_words / product_variants / product_plain_base, bump the number
+--   in match_rules_version(): the next migration run recalculates every product.
 --
 -- Used by pick_product() (the product a typed word turns into on the list) and by the dropdown.
 -- The dropdown's "N stores" now counts stores with near-identical names (75% of words), the same
@@ -63,7 +63,9 @@ as $$
     'mince', 'minced', 'nugget', 'strip', 'burger', 'sausage', 'frank', 'marinated',
     -- special versions
     'baby', 'kid', 'mini', 'diet', 'protein', 'gluten', 'lactose', 'plant', 'alternative', 'almond',
-    'soy', 'soya', 'oat', 'coconut', 'cherry', 'seafood', 'tuna', 'sardine', 'pea'
+    'soy', 'soya', 'oat', 'coconut', 'cherry', 'seafood', 'tuna', 'sardine', 'pea',
+    -- added after the first before/after check (water → sparkling, tea → iced tea, butter → margarine…)
+    'sparkling', 'ice', 'margarine', 'beef', 'shredded', 'pizza', 'self', 'corn'
   ]
 $$;
 
@@ -114,9 +116,17 @@ as $$
   from x, sz
 $$;
 
+-- Bump this whenever the rules above change, so stored values are recalculated.
+create or replace function public.match_rules_version()
+returns int
+language sql
+immutable
+as $$ select 2 $$;
+
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
--- update below fills in any rows that don't have them yet (only the first run does real work).
+-- update below recalculates rows made with older rules (only runs after a version bump do real work).
 alter table public.products
+  add column if not exists match_version int,
   add column if not exists words       text[],
   add column if not exists aisle_words text[],
   add column if not exists variants    text[],
@@ -131,6 +141,7 @@ begin
   new.aisle_words := public.name_words(split_part(coalesce(new.category, ''), ' / ', 2));
   new.variants    := public.product_variants(new.name, new.category);
   new.plain_base  := public.product_plain_base(new.name, new.category, new.size);
+  new.match_version := public.match_rules_version();
   return new;
 end;
 $$;
@@ -140,14 +151,17 @@ create trigger products_fill_match_columns
   before insert or update of name, category, size on public.products
   for each row execute function public.products_fill_match_columns();
 
--- One-off fill for existing rows (124k products take a few minutes, so lift the time limit here only).
+-- Fill rows made with older rules (124k products take a few minutes, so lift the time limit here only).
 set statement_timeout = 0;
 update public.products set
   words       = public.name_words(name),
   aisle_words = public.name_words(split_part(coalesce(category, ''), ' / ', 2)),
   variants    = public.product_variants(name, category),
-  plain_base  = public.product_plain_base(name, category, size)
-where words is null;
+  plain_base  = public.product_plain_base(name, category, size),
+  match_version = public.match_rules_version()
+where match_version is distinct from public.match_rules_version();
+-- Tidy up after rewriting rows (quick when there's nothing to do) and refresh the planner's statistics.
+vacuum (analyze) public.products;
 reset statement_timeout;
 
 -- The full plainness score for one product, given the typed words (name_words of what was typed).
