@@ -314,3 +314,118 @@ as $$
 $$;
 
 grant execute on function public.suggest_products(text, int) to anon, authenticated;
+
+-- ── Receipts: stricter "same product" at other stores ───────────────────────────────────────────
+-- A multipack ("1L x 4", "200ml x 24", "pack of 6", "400g x 2").
+create or replace function public.is_multipack(t text)
+returns boolean
+language sql
+immutable
+as $$
+  select lower(coalesce(t, '')) ~ '(\d\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
+$$;
+
+-- search_list, same as 20261130120000_fast_search.sql except: a product at another store only counts
+-- as "the same product" if its name has no extra variant word (sweet, bites, chocolate…) and it isn't
+-- a multipack when yours isn't (or the other way round). Such look-alikes become alternatives
+-- ("N more") instead. For typed words, extra variant words lower the score.
+-- This is now the current definition of search_list.
+create or replace function public.search_list(
+  queries   text[],
+  per_store int    default 4,
+  kinds     text[] default null
+)
+returns table (
+  query_idx  int,
+  store_id   text,
+  product_id bigint,
+  name       text,
+  size       text,
+  category   text,
+  price_qar  numeric,
+  image_url  text,
+  source_url text,
+  score      real,
+  rank       int,
+  is_main    boolean
+)
+language sql
+stable
+security invoker
+set search_path = public, extensions
+as $$
+  with q as materialized (
+    select
+      qq.idx::int as idx,
+      lower(trim(qq.q)) as q,
+      public.word_patterns(qq.q, false) as pats,
+      public.name_words(qq.q) as qwords,
+      public.is_multipack(qq.q) as qmulti,
+      nullif(lower(trim(coalesce(kinds[qq.idx], ''))), '') as kind
+    from unnest(queries[1:50]) with ordinality as qq (q, idx)
+    where length(trim(qq.q)) > 0
+  ),
+  q2 as materialized (
+    select
+      q.*,
+      public.word_patterns(coalesce(q.kind, ''), false) as kind_pats,
+      (select w from unnest(regexp_split_to_array(coalesce(q.kind, ''), '\s+')) as w
+       where length(w) > 0
+       order by length(w) desc limit 1) as kind_key,
+      case when q.kind is null then 0.5 else 0.75 end as main_min
+    from q
+  )
+  select
+    q2.idx, s.store_id, s.id, s.name, s.size, s.category,
+    s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main
+  from q2
+  cross join lateral (
+    select p.id, p.store_id, p.name, p.size, p.category, p.price_qar, p.image_url, p.source_url,
+      sc.score, sc.is_main,
+      row_number() over (
+        partition by p.store_id order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
+      ) as rn
+    from (
+      select c.id from public.products c
+       where q2.q <% c.name                                        -- trigram index (name)
+      union
+      select c.id from public.products c
+       where q2.kind_key is not null
+         and c.category ilike '%' || q2.kind_key || '%'            -- trigram index (category)
+    ) cand
+    join public.products p on p.id = cand.id
+    cross join lateral (
+      select
+        (select count(*) from unnest(q2.pats) pat where p.name ~* pat)::real
+          / greatest(cardinality(q2.pats), 1) as in_name,
+        (select count(*) from unnest(q2.pats) pat where coalesce(p.category, '') ~* pat)::real
+          / greatest(cardinality(q2.pats), 1) as in_category,
+        case when cardinality(q2.kind_pats) > 0 then
+          (select count(*) from unnest(q2.kind_pats) pat
+            where split_part(coalesce(p.category, ''), ' / ', 2) ~* pat)::real
+            / cardinality(q2.kind_pats)
+        else 0 end as in_kind,
+        word_similarity(q2.q, p.name) as fuzzy,
+        -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
+        least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
+                   where v = any(p.words) and not v = any(q2.qwords)))::real as extra_vars,
+        (public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff
+    ) m
+    cross join lateral (
+      select
+        (m.in_name >= q2.main_min
+         and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))) as is_main,
+        (case when m.in_name >= q2.main_min
+                   and (q2.kind is null or (m.extra_vars = 0 and not m.multi_diff))
+              then m.in_name + 0.4 * m.in_category + 0.2 * m.fuzzy - 0.6 * m.extra_vars
+              else 0.5 * m.fuzzy - 0.1 * m.extra_vars   -- alternatives: most similar first
+         end)::real as score
+    ) sc
+    where p.in_stock
+      and (m.in_name >= q2.main_min or m.in_kind >= 0.5)
+  ) s
+  where s.rn <= least(greatest(per_store, 1), 10)
+  order by q2.idx, s.store_id, s.rn;
+$$;
+
+grant execute on function public.search_list(text[], int, text[]) to anon, authenticated;

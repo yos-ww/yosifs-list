@@ -9,7 +9,7 @@
 --   3. "materialized" makes the database work out each item's word patterns once, instead of
 --      re-doing it for every one of the thousands of candidate products.
 --
--- This file is now the current definition of search_list; it re-runs on every migration.
+-- search_list here is superseded by the end of 20261130130000_smarter_matching.sql (stricter matches).
 
 create or replace function public.search_list(
   queries   text[],
