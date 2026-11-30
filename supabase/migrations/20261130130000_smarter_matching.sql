@@ -496,13 +496,18 @@ as $$
         least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
                    where v = any(p.words) and not v = any(q2.qwords)))::real as extra_vars,
         (q2.kind is not null                                       -- only checked for picked products
-         and public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff
+         and public.is_multipack(p.name || ' ' || coalesce(p.size, '')) <> q2.qmulti) as multi_diff,
+        -- fresh vs frozen (frozen = in a frozen department or "frozen" in the name)
+        (q2.kind is not null
+         and ('frozen' = any(coalesce(p.variants, '{}')))
+             <> ('frozen' = any(coalesce(q2.dept, '{}') || q2.qwords))) as frozen_diff
     ) m
     cross join lateral (
       -- Same product? Typed words: at least half of them in the name. Picked products: the names
       -- share 75% of their real words (both ways), no extra variant word, and same multipack-ness.
       select case when q2.kind is null then m.in_name >= q2.main_min
-                  else m.shared >= 0.75 and m.extra_vars = 0 and not m.multi_diff end as ok
+                  else m.shared >= 0.75 and m.extra_vars = 0 and not m.multi_diff
+                       and not m.frozen_diff end as ok
     ) mm
     cross join lateral (
       select
@@ -511,6 +516,7 @@ as $$
               then m.in_name + 0.4 * m.in_category + 0.2 * m.fuzzy - 0.6 * m.extra_vars
                    + case when m.same_size then 0.3 else 0 end      -- same size preferred
               else 0.5 * m.fuzzy - 0.1 * m.extra_vars + 0.2 * m.in_kind
+                   - case when m.frozen_diff then 0.3 else 0 end
                    + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
          end)::real as score
     ) sc
