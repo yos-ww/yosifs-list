@@ -12,7 +12,7 @@ The nightly refresh schedule is **commented out** in `scrape.yml`; turn it on on
 Next (owner's plan): "Fix this price" / "Not in store?" buttons (Phase 6), then a soft launch to 20–50 people. Store/app outreach happens after launch, once there are numbers.
 - **Database changes:** add or edit SQL in `supabase/migrations/` and push. The "Update database" Action re-runs **every** file in order with psql, so every migration must be safe to re-run (`if not exists`, `create or replace`, `drop policy if exists`). Never ask the owner to paste SQL.
 - **Secrets (GitHub Actions):** `SUPABASE_SECRET_KEY` (scraper writes), `SUPABASE_DB_URL` (migrations). The publishable key and URL are public and live in `lib/supabase.ts`.
-- The browser talks to Supabase directly (`lib/supabase.ts`). Search is the `search_list(queries[], per_store)` database function; `lib/results.ts` builds the receipts. Live site: **https://yosifs-list.vercel.app/**. Vercel auto-deploys every push to `main` of `yos-ww/yosifs-list`.
+- The browser talks to Supabase directly (`lib/supabase.ts`). Search is the `search_list(queries[], per_store, kinds[])` database function; `lib/results.ts` builds the receipts. A typed word becomes one product via `pick_product(q)` (plain rules: right aisle, fresh first, variant words, pack size; see `20261130130000_smarter_matching.sql`, add words to `variant_words()` and bump `match_rules_version()`). Dropdown = `suggest_products` (3+ letters). Live site: **https://yosifs-list.vercel.app/**. Vercel auto-deploys every push to `main` of `yos-ww/yosifs-list`.
 Sample products with real photos are in `lib/mockProducts.ts` (from Open Food Facts) until Phase 3 adds the database.
 _Update this line whenever a phase starts or finishes._
 
