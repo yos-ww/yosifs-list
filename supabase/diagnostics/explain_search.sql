@@ -3,7 +3,7 @@
 set search_path = public, extensions;
 
 \echo '== settings =='
-show pg_trgm.word_similarity_threshold;
+select word_similarity('a', 'a') as load_trgm, current_setting('pg_trgm.word_similarity_threshold', true) as word_threshold;
 select rolname, rolconfig from pg_roles where rolname in ('anon', 'authenticated', 'authenticator');
 
 \echo '== indexes on products =='
