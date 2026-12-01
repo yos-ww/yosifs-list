@@ -36,7 +36,7 @@ as $$
     from unnest(regexp_split_to_array(
       -- "360 ml" → "360ml", "1.1 kg" → "1.1kg", so sizes compare the same however they're written
       regexp_replace(lower(coalesce(t, '')),
-        '(\d)\s+(ml|ltrs?|litres?|liters?|l|kg|gms?|gr|g|pcs|pc|pieces|piece)\M', '\1\2', 'g'),
+        '(\d)\s+(ml|ltrs?|litres?|liters?|l|kg|gms?|gr|g)\M', '\1\2', 'g'),
       '[^a-z0-9.]+')) as w
   ) f
   where length(f.w) > 1 or f.w ~ '\d'
@@ -175,7 +175,7 @@ create or replace function public.match_rules_version()
 returns int
 language sql
 immutable
-as $$ select 5 $$;
+as $$ select 6 $$;
 
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
 -- update below recalculates rows made with older rules (only runs after a version bump do real work).
@@ -209,20 +209,8 @@ create trigger products_fill_match_columns
   before insert or update of name, category, size on public.products
   for each row execute function public.products_fill_match_columns();
 
--- Fill rows made with older rules (124k products take a few minutes, so lift the time limit here only).
-set statement_timeout = 0;
-update public.products set
-  words       = public.name_words(name),
-  aisle_words = public.name_words(split_part(coalesce(category, ''), ' / ', 2)),
-  variants    = public.product_variants(name, category),
-  plain_base  = public.product_plain_base(name, category, size),
-  dept_words  = public.name_words(split_part(coalesce(category, ''), ' / ', 1)),
-  match_key   = array_to_string(public.match_key_words(public.name_words(name)), ' '),
-  match_version = public.match_rules_version()
-where match_version is distinct from public.match_rules_version();
--- Tidy up after rewriting rows (quick when there's nothing to do) and refresh the planner's statistics.
-vacuum (analyze) public.products;
-reset statement_timeout;
+-- (The recalculation of stored values runs at the END of this file, after every function is
+-- defined, so the site never runs on old function versions while it works.)
 
 -- The full plainness score for one product, given the typed words (name_words of what was typed).
 -- With prefix_last, the last typed word may be unfinished ("mil") and matches words starting with it.
@@ -572,3 +560,19 @@ as $$
 $$;
 
 grant execute on function public.search_list(text[], int, text[]) to anon, authenticated;
+
+-- ── Recalculate stored values for rows made with older rules ──────────────────────────────────
+-- Fill rows made with older rules (124k products take a few minutes, so lift the time limit here only).
+set statement_timeout = 0;
+update public.products set
+  words       = public.name_words(name),
+  aisle_words = public.name_words(split_part(coalesce(category, ''), ' / ', 2)),
+  variants    = public.product_variants(name, category),
+  plain_base  = public.product_plain_base(name, category, size),
+  dept_words  = public.name_words(split_part(coalesce(category, ''), ' / ', 1)),
+  match_key   = array_to_string(public.match_key_words(public.name_words(name)), ' '),
+  match_version = public.match_rules_version()
+where match_version is distinct from public.match_rules_version();
+-- Tidy up after rewriting rows (quick when there's nothing to do) and refresh the planner's statistics.
+vacuum (analyze) public.products;
+reset statement_timeout;
