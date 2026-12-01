@@ -132,6 +132,27 @@ Rafeeq prices collected **26 Nov 2026**. Compare each one with **Talabat**, the 
 
 **Verdict: Rafeeq prices match Carrefour's own prices exactly (5/5).** Rafeeq is *more* accurate than Talabat. Caveat: Rafeeq's Carrefour listing includes a few items the Carrefour site doesn't (probably a specific branch's range), so occasionally a product may not be in every branch.
 
+**Lulu's own website (checked by the owner, 1 Dec 2026), the real store price:**
+
+Rafeeq marks ~70% of its Lulu listings out of stock (other chains: 0–33%), so the owner checked Lulu items directly.
+
+| Product (Rafeeq's Lulu name) | Rafeeq | Lulu site | Result |
+|---|---:|---:|---|
+| Kinza Sugar Free Diet Cola 24 x 360 ml | 60.00 (out of stock) | 48.00 | ❌ Price wrong, and it is in stock |
+| Kinza Carbonated Drink Sugar Free Diet Cola 30 x 250 ml | 60.00 (out of stock) | 52.50 | ❌ Price wrong, and it is in stock |
+| Baladna Vita Milk Full Fat 1L | 9.00 | — | ❌ Not sold on Lulu's site |
+| Doha Fresh Whole Chicken 900 g | 17.75 | — | ❌ No such brand on Lulu's site |
+| Potato Egypt 1kg | 3.50 | — | ❌ Not on Lulu's site |
+| Lotus Jasmine Rice 5kg | 24.75 | 24.75 | ✅ Same price ("Premium 5kg" on the site) |
+| SIS Brown Sugar 1kg | 12.00 | 14.25 | ❌ Price wrong |
+| Awafi Yoghurt Full Fat 2 kg | 9.00 | — | ❌ Hardly any Awafi on the site |
+| Arwa Drinking Water 330 ml | 0.75 (out of stock) | 0.75 | ✅ Same price (stock flag wrong) |
+| Rayyan Mineral Water 1.5 Litres 5+1 | 5.75 (out of stock) | 7.00 | ❌ Price wrong |
+
+**Verdict: Rafeeq's Lulu data is unreliable (2 of 10 right)**: stale prices, products Lulu no longer sells, and wrong stock flags. Compare the other chains: 17 of 19 exact. Since 1 Dec 2026 the site shows out-of-stock items with a "may be out of stock" note instead of hiding them.
+
+Lulu's robots.txt (gcc.luluhypermarket.com, checked 1 Dec 2026) allows product pages for general crawlers (`User-Agent: *`; blocks only search, cart, account, api…), asks for `Crawl-delay: 1`, and lists a Qatar sitemap (`/en-qa/sitemap.xml`). The site is behind Cloudflare, so a direct scraper is only an option if plain requests work without a challenge (we never get around a block).
+
 ## Tips
 - **Easiest:** check Talabat for whichever stores it lists (Al Meera, Carrefour and Lulu are usually there). Spot-check 3–4 items in one physical store.
 - You don't need every row. About 10–15 comparisons across 2–3 stores is enough to see a pattern.
