@@ -569,7 +569,10 @@ as $$
     ) sc
     -- Out-of-stock items are kept (sources' stock flags are often wrong, e.g. Lulu on Rafeeq);
     -- in-stock ones win when a store has both.
-    where (mm.ok or m.in_kind >= 0.5 or m.in_dept)
+    -- Alternatives must also share a product word (not just a country): no Egyptian onions for
+    -- Egyptian potatoes.
+    where (mm.ok or ((m.in_kind >= 0.5 or m.in_dept)
+                     and (q2.kind is null or p.words && q2.alt_words)))
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
   order by q2.idx, s.store_id, s.rn;
