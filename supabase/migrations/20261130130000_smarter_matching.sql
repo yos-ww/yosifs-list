@@ -473,6 +473,8 @@ as $$
       q1.*,
       -- real words that aren't sizes ("potato egypt 500g" → {potato, egypt})
       array(select w from unnest(q1.real_words) w where w !~ '\d') as key_words,
+      -- origin you picked, if any ("potato egypt" → {egypt}); the same product must have it too
+      array(select w from unnest(q1.real_words) w where w = any(public.origin_words())) as origin,
       -- the same without origin words, for finding alternatives ("potato egypt" → {potato})
       coalesce(nullif(array(select w from unnest(q1.real_words) w
                             where w !~ '\d' and not w = any(public.origin_words())), '{}'),
@@ -554,7 +556,8 @@ as $$
       -- share 75% of their real words (both ways), no extra variant word, and same multipack-ness.
       select case when q2.kind is null then m.in_name >= q2.main_min
                   else m.shared >= 0.75 and m.extra_vars = 0 and not m.multi_diff
-                       and not m.frozen_diff end as ok
+                       and not m.frozen_diff
+                       and p.words @> q2.origin end as ok          -- picked Egypt → must say Egypt
     ) mm
     cross join lateral (
       select
