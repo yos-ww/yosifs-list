@@ -373,10 +373,15 @@ $$;
 --     in the same aisle or department and share two of your real words (one if you only have one or
 --     two). Filler words (carbonated, can, approx…: noise_words()) are ignored when comparing names,
 --     and the same size is preferred.
+--   • Out-of-stock products are no longer hidden (returned with in_stock = false): Rafeeq marks ~70% of
+--     Lulu out of stock, but Lulu's own website shows many of them available.
 create index if not exists products_aisle_words_idx on public.products using gin (aisle_words);
 create index if not exists products_words_idx on public.products using gin (words);
 create index if not exists products_dept_words_idx on public.products using gin (dept_words);
 create index if not exists products_lower_name_idx on public.products (lower(name));
+
+-- The columns change (in_stock added), so drop the old version first.
+drop function if exists public.search_list(text[], int, text[]);
 
 create or replace function public.search_list(
   queries   text[],
@@ -395,7 +400,8 @@ returns table (
   source_url text,
   score      real,
   rank       int,
-  is_main    boolean
+  is_main    boolean,
+  in_stock   boolean   -- false = the source says out of stock (shown with a "may be out of stock" note)
 )
 language sql
 stable
@@ -441,13 +447,14 @@ as $$
   )
   select
     q2.idx, s.store_id, s.id, s.name, s.size, s.category,
-    s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main
+    s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main, s.in_stock
   from q2
   cross join lateral (
     select p.id, p.store_id, p.name, p.size, p.category, p.price_qar, p.image_url, p.source_url,
-      sc.score, sc.is_main,
+      p.in_stock, sc.score, sc.is_main,
       row_number() over (
-        partition by p.store_id order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
+        partition by p.store_id
+        order by sc.is_main desc, p.in_stock desc, sc.score desc, p.price_qar asc, p.id
       ) as rn
     from (
       -- Same product: has all of your real (non-size) words, or all but one.     (GIN index on words)
@@ -525,8 +532,9 @@ as $$
                    + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
          end)::real as score
     ) sc
-    where p.in_stock
-      and (mm.ok or m.in_kind >= 0.5 or m.in_dept)
+    -- Out-of-stock items are kept (sources' stock flags are often wrong, e.g. Lulu on Rafeeq);
+    -- in-stock ones win when a store has both.
+    where (mm.ok or m.in_kind >= 0.5 or m.in_dept)
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
   order by q2.idx, s.store_id, s.rn;

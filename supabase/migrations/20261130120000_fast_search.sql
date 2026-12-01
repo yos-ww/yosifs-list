@@ -11,6 +11,9 @@
 --
 -- search_list here is superseded by the end of 20261130130000_smarter_matching.sql (stricter matches).
 
+-- Later files change search_list's columns, so drop it first (create or replace can't change them).
+drop function if exists public.search_list(text[], int, text[]);
+
 create or replace function public.search_list(
   queries   text[],
   per_store int    default 4,

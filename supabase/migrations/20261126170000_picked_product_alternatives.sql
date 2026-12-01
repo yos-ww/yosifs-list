@@ -10,6 +10,9 @@ create index if not exists products_category_trgm_idx
 
 drop function if exists public.search_list(text[], int);
 
+-- Later files change search_list's columns, so drop it first (create or replace can't change them).
+drop function if exists public.search_list(text[], int, text[]);
+
 -- kinds[i] = the aisle of the picked product for item i (e.g. 'rice'), or null for typed items.
 create or replace function public.search_list(
   queries   text[],
