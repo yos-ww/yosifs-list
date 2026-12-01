@@ -35,6 +35,16 @@ What each source's **robots.txt** and **terms of use** say about automated acces
 - **Keeta:** keeta.com is a different company (payments tech). The delivery app's site, keeta-global.com, lists **only restaurants** for Qatar (no groceries). Not usable.
 - **Clean options:** ask stores for permission or a data feed (Al Meera most promising), and crowdsourced corrections on our site.
 
+## Lulu: terms and access, re-checked 2026-12-01
+- **Access:** Lulu's Qatar homepage, `/en-qa/sitemap.xml` and terms page still return Cloudflare's "Sorry, you have been blocked" (403) to scripts. robots.txt (gcc.luluhypermarket.com) allows product pages for `User-Agent: *` with `Crawl-delay: 1`, but the firewall blocks scripts anyway. **Any crawler that gets through (headless/real browser, rotating IPs, challenge solving) would be getting around a block.** Off-limits under our rules, and the clearest case of access "without right" under Qatar's Cybercrime Law No. 14 of 2014 (Art. 3: "whoever intentionally accesses without right, by any method…"; up to 3 years and/or QAR 500,000).
+- **Terms (owner pasted the Qatar T&Cs, 2026-12-01):**
+  - **4.1:** site content is "protected by copyright, trademarks, database and other intellectual property rights". You may view it and store it on disk "(but not any server or other storage device connected to a network)" for "your own personal, non-commercial use". You "may not otherwise reproduce, modify, copy or distribute or use for commercial purposes any of the materials or content … without written permission from luluhypermarket.com."
+  - **5:** don't infringe their "database" rights; don't "circumvent any technical measures we use to provide the services".
+  - No explicit robots/scraping clause; no governing-law clause in the text.
+- **What it means:** copying Lulu website prices into our database and publishing them (even by hand, via a browser helper) breaches 4.1 without **written permission**. Prices are "mere data" under Qatar copyright law (Law 7/2002 Art. 4(3)), so the risk is contractual, not criminal, but it's still a clear no from Lulu. **In-store shelf prices are not website content**, so visitor corrections ("Fix this price") and in-store checks are fine.
+- **Plan:** (1) ask Lulu for written permission or a feed (4.1 names this route; contact: customerservice@luluhypermarket.com); (2) label Lulu's receipt meanwhile; (3) Phase 6 in-store corrections. Rafeeq's Lulu data is stale (owner check: 2 of 10 right, see `docs/price-check.md`).
+- Not legal advice. A Qatar-qualified lawyer is the way to be certain if the project ever becomes commercial.
+
 ## What this means for Phase 4
 1. **Main source: Rafeeq** (sitemap → product page JSON-LD) for Al Meera, Carrefour and Lulu, all from one scraper with one job per store.
 2. **Check next:** Al Meera's own app API, and whether Snoonu's product pages include prices and which stores they cover. These are backups and cross-checks.
