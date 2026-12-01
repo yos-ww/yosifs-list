@@ -17,8 +17,8 @@
 --   in match_rules_version(): the next migration run recalculates every product.
 --
 -- Used by pick_product() (the product a typed word turns into on the list) and by the dropdown.
--- The dropdown's "N stores" now counts stores with near-identical names (75% of words), the same
--- rule the receipts use, so the two numbers agree.
+-- The dropdown shows each product once (stores' differently worded names share a "match key") and
+-- its "N stores" counts stores with the same product, like the receipts, so the two numbers agree.
 -- Safe to re-run (the migrate workflow re-runs every file).
 
 -- An earlier draft of this file computed everything per search (too slow); remove it.
@@ -68,6 +68,27 @@ returns boolean
 language sql
 immutable
 as $$ select w ~ '^\d+(\.\d+)?(ml|ltrs?|litres?|liters?|l|kg|gms?|gr|g)$' $$;
+
+-- A product's "match key": its real words, sorted, without filler, with pack sizes written one way
+-- ("360mlx24" → '360ml' + '24'; "30x250ml" → '30' + '250ml'). The same product named differently by
+-- different stores gets the same key, e.g. "Kinza Diet Cola Carbonated Drin Can 360ml" (Carrefour),
+-- "Kinza Diet Cola Can 360Ml" (Al Meera) and "Kinza Diet Cola 360ml" (Spar) → '360ml cola diet kinza'.
+-- Used to show each product once in the dropdown.
+create or replace function public.match_key_words(words text[])
+returns text[]
+language sql
+immutable
+as $$
+  select coalesce(array_agg(distinct t order by t), '{}')
+  from unnest(coalesce(words, '{}')) as w
+  cross join lateral unnest(case
+    when w ~ '^\d+(\.\d+)?(ml|ltr|l|kg|gms?|gr|g)x\d+$'
+      then array[regexp_replace(w, 'x\d+$', ''), regexp_replace(w, '^.*x', '')]
+    when w ~ '^\d+x\d+(\.\d+)?(ml|ltr|l|kg|gms?|gr|g)$'
+      then array[regexp_replace(w, 'x.*$', ''), regexp_replace(w, '^\d+x', '')]
+    else array[w] end) as t
+  where not t = any(public.noise_words())
+$$;
 
 -- "Variant" words: if a product's name or aisle has one of these and you didn't type it, it's
 -- probably not the plain thing you meant. Written in folded form (no plural s), e.g. 'chip', 'frie'.
@@ -154,7 +175,7 @@ create or replace function public.match_rules_version()
 returns int
 language sql
 immutable
-as $$ select 4 $$;
+as $$ select 5 $$;
 
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
 -- update below recalculates rows made with older rules (only runs after a version bump do real work).
@@ -164,7 +185,8 @@ alter table public.products
   add column if not exists aisle_words text[],
   add column if not exists variants    text[],
   add column if not exists plain_base  real,
-  add column if not exists dept_words  text[];
+  add column if not exists dept_words  text[],
+  add column if not exists match_key   text;
 
 create or replace function public.products_fill_match_columns()
 returns trigger
@@ -176,6 +198,7 @@ begin
   new.variants    := public.product_variants(new.name, new.category);
   new.plain_base  := public.product_plain_base(new.name, new.category, new.size);
   new.dept_words  := public.name_words(split_part(coalesce(new.category, ''), ' / ', 1));
+  new.match_key   := array_to_string(public.match_key_words(new.words), ' ');
   new.match_version := public.match_rules_version();
   return new;
 end;
@@ -194,6 +217,7 @@ update public.products set
   variants    = public.product_variants(name, category),
   plain_base  = public.product_plain_base(name, category, size),
   dept_words  = public.name_words(split_part(coalesce(category, ''), ' / ', 1)),
+  match_key   = array_to_string(public.match_key_words(public.name_words(name)), ' '),
   match_version = public.match_rules_version()
 where match_version is distinct from public.match_rules_version();
 -- Tidy up after rewriting rows (quick when there's nothing to do) and refresh the planner's statistics.
@@ -305,7 +329,9 @@ as $$
       pr.name as pname, pr.size as psize, pr.image_url as pimage,
       pr.price_qar as pprice, pr.store_id as pstore, pr.words as nw,
       split_part(coalesce(pr.category, ''), ' / ', 2) as pkind,
-      lower(regexp_replace(pr.name, '\s+', ' ', 'g')) as norm,
+      -- same product, differently named by each store → same key (one dropdown row)
+      coalesce(nullif(pr.match_key, ''), lower(regexp_replace(pr.name, '\s+', ' ', 'g'))) as norm,
+      string_to_array(coalesce(pr.match_key, ''), ' ') as mk,
       (select count(*) from unnest(input.pats) pat where pr.name ~* pat)::real
         / greatest(cardinality(input.pats), 1) as in_name,
       public.plain_score(input.tw, true, pr.aisle_words, pr.variants, pr.plain_base) as plain
@@ -317,7 +343,11 @@ as $$
   ),
   grouped as (
     select
-      h.norm, min(h.pname) as name, min(h.psize) as size, max(h.pimage) as image_url,
+      -- the shortest, clearest of the stores' names ("Kinza Diet Cola 360ml")
+      h.norm, (array_agg(h.pname order by length(h.pname), h.pname))[1] as name,
+      (array_agg(h.psize order by length(h.pname), h.pname))[1] as size,
+      (array_agg(h.pimage order by (h.pimage is null), length(h.pname), h.pname))[1] as image_url,
+      min(h.mk) as mk,
       min(h.pprice) as min_price, max(h.pprice) as max_price,
       count(distinct h.pstore)::int as exact_stores,
       mode() within group (order by h.pkind) as kind,
@@ -328,7 +358,6 @@ as $$
   ),
   top as materialized (
     select g.*, (2 * g.in_name + g.plain + 0.15 * least(g.exact_stores, 5))::real as score,
-           public.name_words(g.name) as gw,
            (public.name_words(split_part(lower(btrim(g.name)), ' ', 1)))[1] as first_word
     from grouped g
     order by score desc, g.exact_stores desc, g.min_price asc, g.name
@@ -336,13 +365,15 @@ as $$
   )
   select
     t.name, t.size, t.image_url, t.min_price, t.max_price,
-    -- Stores with a near-identical name: at least 75% of this product's words
-    -- (only names sharing its first word, e.g. the brand, are checked, to stay quick).
+    -- Stores with the same product: same key, or keys sharing 75% of their words both ways, like the
+    -- receipts (only names sharing its first word, e.g. the brand, are checked, to stay quick).
     greatest(t.exact_stores, (
       select count(distinct h.pstore)::int
       from hits h
       where (t.first_word is null or h.nw @> array[t.first_word])
-        and (select count(*) from unnest(t.gw) w where w = any(h.nw)) >= 0.75 * cardinality(t.gw)
+        and cardinality(t.mk) > 0
+        and 2.0 * (select count(*) from unnest(t.mk) w where w = any(h.mk))
+            >= 0.75 * (cardinality(t.mk) + cardinality(h.mk))
     )) as store_count,
     t.score, t.kind
   from top t
