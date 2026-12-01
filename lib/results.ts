@@ -22,6 +22,8 @@ export type Match = {
   rank: number; // 1 = best match at that store
   /** True = a real match for the item; false = only an alternative of the same kind. */
   is_main?: boolean;
+  /** False when the source says out of stock (often wrong, so we show it with a note instead of hiding it). */
+  in_stock?: boolean;
 };
 
 export type PricedProduct = {
@@ -34,6 +36,8 @@ export type PricedProduct = {
   sourceUrl?: string;
   /** False when this is only a same-kind alternative (never chosen automatically). */
   isMain: boolean;
+  /** The source says out of stock; shown with a "may be out of stock" note. */
+  maybeOut: boolean;
 };
 
 export type ReceiptLine = {
@@ -55,6 +59,8 @@ export type Receipt = {
   total: number;
   /** How many list items this store doesn't carry. */
   missing: number;
+  /** How many found items the source says may be out of stock. */
+  maybeOut: number;
 };
 
 function toPriced(m: Match): PricedProduct {
@@ -66,6 +72,7 @@ function toPriced(m: Match): PricedProduct {
     price: Number(m.price_qar),
     sourceUrl: m.source_url ?? undefined,
     isMain: m.is_main !== false,
+    maybeOut: m.in_stock === false,
   };
 }
 
@@ -108,7 +115,8 @@ export function buildReceipts(
     });
     const total = Math.round(lines.reduce((sum, l) => sum + (l.lineTotal ?? 0), 0) * 100) / 100;
     const missing = lines.filter((l) => !l.product).length;
-    return { storeId: store.id, storeName: store.name, lines, total, missing };
+    const maybeOut = lines.filter((l) => l.product?.maybeOut).length;
+    return { storeId: store.id, storeName: store.name, lines, total, missing, maybeOut };
   });
 }
 

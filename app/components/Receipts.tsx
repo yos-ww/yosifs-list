@@ -285,8 +285,12 @@ function ReceiptCard({
       </div>
       {/* Always takes up a line so totals stay lined up across receipts. */}
       <p className="mt-1 h-4 text-right text-[11px] text-neutral-500">
-        {receipt.missing > 0 &&
-          `${receipt.missing} item${receipt.missing === 1 ? "" : "s"} not found`}
+        {[
+          receipt.missing > 0 && `${receipt.missing} item${receipt.missing === 1 ? "" : "s"} not found`,
+          receipt.maybeOut > 0 && `${receipt.maybeOut} may be out of stock`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
     </section>
   );
@@ -327,7 +331,13 @@ function Line({
           </span>
           {/* Size on its own line so it never gets cut off, next to the "N more" button. */}
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-500">
-            {size && <span className="truncate">{size}</span>}
+            {size && <span className="shrink-0">{size}</span>}
+            {line.product?.maybeOut && (
+              // The source says out of stock, but those flags are often wrong (e.g. Lulu), so we show it.
+              <span className="truncate text-amber-300/80" title="The store's listing says out of stock">
+                may be out of stock
+              </span>
+            )}
             {line.alternatives.length > 0 && (
               // Always visible so people know they can pick another option.
               <button
@@ -381,6 +391,7 @@ function Line({
               <ProductThumb src={alt.image} className="size-7" />
               <span className="min-w-0 flex-1 leading-snug text-neutral-300">
                 {withSize(alt.name, alt.size)}
+                {alt.maybeOut && <span className="block text-[10px] text-amber-300/80">may be out of stock</span>}
               </span>
               <span className="shrink-0 font-mono tabular-nums text-neutral-400">{formatQar(alt.price)}</span>
             </button>
