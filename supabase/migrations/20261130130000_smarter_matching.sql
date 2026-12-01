@@ -52,13 +52,25 @@ as $$
   select array[
     'approx', 'approximately', 'carbonated', 'carb', 'carb.drnk', 'drink', 'drin', 'drnk', 'csd',
     'can', 'tin', 'bottle', 'jar', 'pack', 'bag', 'pc', 'pcs', 'piece', 'x', 'per', 'with', 'and',
-    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh',
-    -- where it was grown or made ("Potato Egypt" is still potatoes)
+    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh'
+  ]
+$$;
+
+-- Where a product was grown or made. NOT filler: "Potato Egypt" and "Potato KSA" are different
+-- products (people may want a particular origin). But alternatives ("N more") don't use these words
+-- to find similar products, so Egyptian onions aren't offered for Egyptian potatoes.
+create or replace function public.origin_words()
+returns text[]
+language sql
+immutable
+as $$
+  select array[
     'import', 'imported', 'local', 'egypt', 'jordan', 'lebanon', 'syria', 'iran', 'india', 'pakistan',
     'ksa', 'saudi', 'oman', 'qatar', 'uae', 'kuwait', 'bahrain', 'turkey', 'china', 'kenya',
     'ethiopia', 'ecuador', 'colombia', 'philippine', 'vietnam', 'thailand', 'sri', 'lanka',
     'australia', 'zealand', 'usa', 'uk', 'holland', 'netherland', 'spain', 'italy', 'france',
-    'greece', 'morocco', 'tunisia', 'chile', 'peru', 'brazil', 'argentina', 'mexico', 'yemen'
+    'greece', 'morocco', 'tunisia', 'chile', 'peru', 'brazil', 'argentina', 'mexico', 'yemen',
+    'south', 'africa', 'new'
   ]
 $$;
 
@@ -175,7 +187,7 @@ create or replace function public.match_rules_version()
 returns int
 language sql
 immutable
-as $$ select 6 $$;
+as $$ select 7 $$;
 
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
 -- update below recalculates rows made with older rules (only runs after a version bump do real work).
@@ -461,6 +473,10 @@ as $$
       q1.*,
       -- real words that aren't sizes ("potato egypt 500g" → {potato, egypt})
       array(select w from unnest(q1.real_words) w where w !~ '\d') as key_words,
+      -- the same without origin words, for finding alternatives ("potato egypt" → {potato})
+      coalesce(nullif(array(select w from unnest(q1.real_words) w
+                            where w !~ '\d' and not w = any(public.origin_words())), '{}'),
+               array(select w from unnest(q1.real_words) w where w !~ '\d')) as alt_words,
       (select w from unnest(q1.real_words) w where public.is_size_word(w) limit 1) as qsize
     from q1
     where cardinality(q1.real_words) > 0
@@ -488,16 +504,16 @@ as $$
               or (q2.dept is null and cardinality(q2.kind_words) = 0))
       union
       -- Alternatives: same aisle or department, sharing two of your real words (one if you have
-      -- only one or two, e.g. "Potato Egypt" → other potatoes).
+      -- only one or two). Origin words don't count: "Potato Egypt" → other potatoes, not Egyptian onions.
       select c.id
-        from unnest(q2.key_words) with ordinality as k1 (w, i)
-        cross join unnest(q2.key_words) with ordinality as k2 (w, i)
+        from unnest(q2.alt_words) with ordinality as k1 (w, i)
+        cross join unnest(q2.alt_words) with ordinality as k2 (w, i)
         join public.products c
           on (c.aisle_words && q2.kind_words or c.dept_words && q2.dept)   -- GIN indexes
-         and c.words @> (case when cardinality(q2.key_words) <= 2 then array[k1.w]
+         and c.words @> (case when cardinality(q2.alt_words) <= 2 then array[k1.w]
                               else array[k1.w, k2.w] end)                  -- GIN index (words)
        where q2.kind is not null
-         and (k1.i < k2.i or (cardinality(q2.key_words) <= 2 and k1.i = k2.i))
+         and (k1.i < k2.i or (cardinality(q2.alt_words) <= 2 and k1.i = k2.i))
       union
       -- Names that are only sizes/numbers: fall back to the fuzzy name match.     (trigram index)
       select c.id from public.products c
