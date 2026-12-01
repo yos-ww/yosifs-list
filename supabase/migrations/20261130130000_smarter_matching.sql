@@ -440,8 +440,9 @@ as $$
   q1 as materialized (
     select
       q.*,
-      -- real words: no filler ("Kinza Diet Cola Carbonated Drin Can 360ml" → {kinza, diet, cola, 360ml})
-      array(select w from unnest(q.qwords) w where not w = any(public.noise_words())) as real_words,
+      -- real words: no filler, pack sizes split the same way as products' match keys
+      -- ("Kinza Diet Cola Carbonated Drin Can 360mlx24" → {24, 360ml, cola, diet, kinza})
+      public.match_key_words(q.qwords) as real_words,
       -- aisle words without generic ones ("fresh vegetables" → {vegetable})
       array(select w from unnest(public.name_words(coalesce(q.kind, ''))) w
             where w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')) as kind_words,
@@ -503,17 +504,16 @@ as $$
        where cardinality(q2.key_words) = 0 and q2.q <% c.name
     ) cand
     join public.products p on p.id = cand.id
+    cross join lateral (select string_to_array(coalesce(p.match_key, ''), ' ') as mk) pk
     cross join lateral (
       select
-        -- share of your real words found in this product's name
-        (select count(*) from unnest(q2.real_words) w where w = any(p.words))::real
+        -- share of your real words found in this product's match key (its real words)
+        (select count(*) from unnest(q2.real_words) w where w = any(pk.mk))::real
           / cardinality(q2.real_words) as in_name,
         -- how much the two names share, counted both ways (Dice): "Potato Sticks 500g" adds words
         -- that "Potato 500g" doesn't have, so it isn't the same product
-        2.0 * (select count(*) from unnest(q2.real_words) w where w = any(p.words))::real
-          / (cardinality(q2.real_words)
-             + greatest(1, (select count(*) from unnest(p.words) w where not w = any(public.noise_words()))))
-          as shared,
+        2.0 * (select count(*) from unnest(q2.real_words) w where w = any(pk.mk))::real
+          / (cardinality(q2.real_words) + greatest(1, cardinality(pk.mk))) as shared,
         (select count(*) from unnest(q2.real_words) w where w = any(p.aisle_words))::real
           / cardinality(q2.real_words) as in_category,
         case when cardinality(q2.kind_words) > 0 then
@@ -521,7 +521,7 @@ as $$
             / cardinality(q2.kind_words)
         else 0 end as in_kind,
         coalesce(p.dept_words && q2.dept, false) as in_dept,
-        coalesce(q2.qsize = any(p.words), false) as same_size,
+        coalesce(q2.qsize = any(pk.mk), false) as same_size,
         word_similarity(q2.q, p.name) as fuzzy,
         -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
         least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
