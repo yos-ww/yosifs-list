@@ -47,6 +47,99 @@ as $$
   where length(f.w) > 1 or f.w ~ '\d'
 $$;
 
+-- ── Search words (owner's list, 2026-12-14) ──────────────────────────────────────────────────────
+-- Only for finding products from what you type (dropdown and typed words), never for deciding that
+-- two products are the same. Words in folded form (no plural s). Query-time only: no recalculation.
+
+-- Words that mean the same. Used only when you type more than one word: "minced meat" finds
+-- "Americana Minced Beef", but plain "meat" or "ground" stay as typed (ground coffee).
+create or replace function public.search_synonyms()
+returns table (word text, also text[])
+language sql
+immutable
+as $$
+  values ('mince', array['ground']), ('minced', array['ground']),
+         ('ground', array['mince', 'minced']),
+         ('meat', array['beef', 'lamb', 'mutton', 'veal'])
+$$;
+
+-- The same word with or without "-ed" (slice = sliced, smoke = smoked, peel = peeled). Hand-kept on
+-- purpose: a general "-ed" rule would be wrong for bread/breaded, corn/corned, ice/iced, salt/salted,
+-- can/canned, butter/buttered. The spelling you typed still comes first.
+create or replace function public.ed_word_pairs()
+returns table (base text, ed text)
+language sql
+immutable
+as $$
+  values ('slice', 'sliced'), ('smoke', 'smoked'), ('peel', 'peeled'), ('mince', 'minced'),
+         ('roast', 'roasted'), ('grill', 'grilled'), ('chop', 'chopped'), ('crush', 'crushed'),
+         ('grate', 'grated'), ('shred', 'shredded'), ('dice', 'diced'), ('mash', 'mashed'),
+         ('steam', 'steamed'), ('toast', 'toasted'), ('whip', 'whipped'), ('stuff', 'stuffed'),
+         ('season', 'seasoned'), ('marinate', 'marinated'), ('mix', 'mixed'), ('flavor', 'flavored'),
+         ('flavour', 'flavoured'), ('dry', 'dried'), ('fry', 'fried'), ('bake', 'baked'),
+         ('cook', 'cooked'), ('pickle', 'pickled'), ('concentrate', 'concentrated'),
+         ('blend', 'blended'), ('fill', 'filled'), ('glaze', 'glazed')
+$$;
+
+-- A typed (folded) word and the words that count as it: 'sliced' → {slice, sliced}.
+-- with_synonyms: also same-meaning words; with_ed: also the "-ed" form.
+create or replace function public.word_forms(w text, with_synonyms boolean, with_ed boolean)
+returns text[]
+language sql
+immutable
+as $$
+  select array(
+    select distinct x from (
+      select w as x
+      union all select unnest(s.also) from public.search_synonyms() s where with_synonyms and s.word = w
+      union all select p.ed from public.ed_word_pairs() p where with_ed and p.base = w
+      union all select p.base from public.ed_word_pairs() p where with_ed and p.ed = w
+    ) f
+    order by x)
+$$;
+
+-- Every other way of reading the typed (folded) words: "minced meat" → {mince, beef},
+-- {ground, lamb}… (at most 40; not the words as typed).
+create or replace function public.word_form_combos(tw text[])
+returns setof text[]
+language sql
+immutable
+as $$
+  with recursive r (i, ws) as (
+    select 0, '{}'::text[]
+    union all
+    select r.i + 1, r.ws || f
+    from r, unnest(public.word_forms(tw[r.i + 1], cardinality(tw) > 1, true)) f
+    where r.i < cardinality(tw)
+  )
+  select ws from r
+  where r.i = cardinality(tw) and cardinality(tw) between 1 and 6 and ws <> tw
+  limit 40
+$$;
+
+-- Like word_patterns(), but a word also matches its other forms: "minced meat" →
+-- ['\m(ground|mince|minced)(s|es)?\M', '\m(beef|lamb|meat|mutton|veal)(s|es)?\M'].
+-- With prefix_last the last word, and its other forms, only have to start a word ("minced mea").
+create or replace function public.form_patterns(q text, prefix_last boolean, with_ed boolean)
+returns text[]
+language sql
+immutable
+set search_path = public
+as $$
+  select coalesce(array_agg(
+           '\m('
+           || (select string_agg(regexp_replace(f, '([.^$*+?()\[\]{}|\\])', '\\\1', 'g'), '|')
+               from unnest(public.word_forms(words.f, words.n > 1, with_ed)) f)
+           || ')'
+           || case when prefix_last and words.ord = words.n then '' else '(s|es)?\M' end
+           order by words.ord), '{}')
+  from (
+    select regexp_replace(regexp_replace(t.w, 'oes$', 'o'), 's$', '') as f, t.ord, count(*) over () as n
+    from unnest(regexp_split_to_array(lower(trim(q)), '\s+')) with ordinality as t (w, ord)
+    where length(t.w) > 0
+  ) as words;
+$$;
+
 -- Filler words that stores add or leave out ("Kinza Diet Cola Carbonated Drin Can 360ml" vs
 -- "Kinza Diet Cola 360ml"). Ignored when deciding whether two names are the same product.
 create or replace function public.noise_words()
@@ -263,7 +356,7 @@ as $$
 $$;
 
 -- Hand-kept default products for a few everyday words where the plain rules pick something odd
--- (owner can edit; 2026-12-14). Typing exactly the word (singular or plural) picks this product, as
+-- (owner can edit; 2026-12-14). Typing exactly these words (any order, singular or plural) picks this product, as
 -- long as some store has it in stock. Word in folded form (no plural s): 'chip' covers "chips".
 -- Pick products sold at most stores, so the comparison is useful.
 create or replace function public.default_picks()
@@ -276,7 +369,10 @@ as $$
     ('tuna',  'Al Alali Fancy Meat Tuna In Water 170G'),  -- canned tuna, not fresh mackerel
     ('juice', 'Baladna Long Life Juice Orange 1L'),      -- not freshly squeezed watermelon juice
     ('chip',  'Master Chips Salt 45G'),                  -- crisps, not chocolate-chip rolls
-    ('sugar', 'Zain Fine White Sugar 2Kg')               -- plain white sugar, not brown
+    ('sugar', 'Zain Fine White Sugar 2Kg'),              -- plain white sugar, not brown
+    ('minced meat', 'Americana Minced Beef 400G'),       -- beef mince at 3 stores, not borek rolls
+    ('mince meat',  'Americana Minced Beef 400G'),
+    ('ground meat', 'Americana Minced Beef 400G')
 $$;
 
 -- The product a typed word turns into on the list, e.g. "milk" → "Baladna Long Life Milk Full Fat 1L".
@@ -297,13 +393,29 @@ security invoker
 set search_path = public, extensions
 as $$
   with input as materialized (
-    select lower(trim(q)) as typed, public.word_patterns(q, false) as pats, public.name_words(q) as tw
+    select lower(trim(q)) as typed, public.word_patterns(q, false) as pats, public.name_words(q) as tw,
+           -- your words plus their other forms (so "beef" in "minced meat" isn't an untyped variant);
+           -- the typed words stay last, as plain_score's prefix check looks at the last word
+           array(select distinct f from unnest(public.name_words(q)) w,
+                   unnest(public.word_forms(w, cardinality(public.name_words(q)) > 1, true)) f
+                 where not f = any(public.name_words(q))) || public.name_words(q) as ext_tw,
+           public.form_patterns(q, false, false) as exact_pats
+  ),
+  -- products with all the typed words, or another form of them (sliced → slice, minced meat → beef mince)
+  cands as materialized (
+    select p.id from public.products p, input
+    where p.in_stock and cardinality(input.pats) > 0
+      and input.typed <% p.name                                          -- trigram index
+      and p.words @> input.tw                                            -- every typed word (quick)
+    union
+    select c.id from input, public.word_form_combos(input.tw) f, public.products c
+    where c.in_stock and c.words @> f
   ),
   -- a hand-kept default for exactly this word (see default_picks), as a match key
   hint as materialized (
     select array_to_string(public.match_key_words(public.name_words(d.product)), ' ') as mk
     from public.default_picks() d, input
-    where input.tw = array[d.word]
+    where input.tw = public.name_words(d.word)
   ),
   hits as materialized (
     select
@@ -311,12 +423,11 @@ as $$
       coalesce(p.match_key = any(array(select mk from hint)), false) as is_default,
       split_part(coalesce(p.category, ''), ' / ', 2) as kind,
       lower(regexp_replace(p.name, '\s+', ' ', 'g')) as norm,
-      public.plain_score(input.tw, false, p.aisle_words, p.variants, p.plain_base) as plain
-    from public.products p, input
-    where p.in_stock
-      and cardinality(input.pats) > 0
-      and input.typed <% p.name                                          -- trigram index
-      and p.words @> input.tw                                            -- every typed word (quick)
+      public.plain_score(input.ext_tw, false, p.aisle_words, p.variants, p.plain_base)
+        -- the spelling you typed comes first (sliced cheese before cheese slices)
+        + case when (select bool_and(p.name ~* pat) from unnest(input.exact_pats) pat) then 1 else 0 end
+        as plain
+    from cands join public.products p using (id), input
   ),
   grouped as (
     select
@@ -547,7 +658,23 @@ security invoker
 set search_path = public, extensions
 as $$
   with input as materialized (
-    select public.word_patterns(q, true) as pats, lower(trim(q)) as typed, public.name_words(q) as tw
+    select public.form_patterns(q, true, true) as pats, lower(trim(q)) as typed, public.name_words(q) as tw,
+           -- your words plus their other forms (so "beef" in "minced meat" isn't an untyped variant);
+           -- the typed words stay last, as plain_score's prefix check looks at the last word
+           array(select distinct f from unnest(public.name_words(q)) w,
+                   unnest(public.word_forms(w, cardinality(public.name_words(q)) > 1, true)) f
+                 where not f = any(public.name_words(q))) || public.name_words(q) as ext_tw,
+           public.form_patterns(q, true, false) as exact_pats
+  ),
+  -- names like what you typed, or with another form of the words (sliced → slice, minced meat → beef mince)
+  cands as materialized (
+    select pr.id from public.products pr, input
+    where pr.in_stock
+      and length(input.typed) >= 3                                            -- 2 letters match ~10k products
+      and (input.typed <% pr.name or pr.name ilike '%' || input.typed || '%')  -- trigram index
+    union
+    select c.id from input, public.word_form_combos(input.tw) f, public.products c
+    where length(input.typed) >= 3 and c.in_stock and c.words @> f
   ),
   hits as materialized (
     select
@@ -559,12 +686,12 @@ as $$
       public.without_store_brand(pr.lead_word, string_to_array(coalesce(pr.match_key, ''), ' ')) as mk,
       (select count(*) from unnest(input.pats) pat where pr.name ~* pat)::real
         / greatest(cardinality(input.pats), 1) as in_name,
-      public.plain_score(input.tw, true, pr.aisle_words, pr.variants, pr.plain_base) as plain
-    from public.products pr
+      -- the spelling you typed comes first (sliced cheese before cheese slices)
+      (select count(*) from unnest(input.exact_pats) pat where pr.name ~* pat)::real
+        / greatest(cardinality(input.exact_pats), 1) as exact,
+      public.plain_score(input.ext_tw, true, pr.aisle_words, pr.variants, pr.plain_base) as plain
+    from cands join public.products pr using (id)
     cross join input
-    where pr.in_stock
-      and length(input.typed) >= 3                                            -- 2 letters match ~10k products
-      and (input.typed <% pr.name or pr.name ilike '%' || input.typed || '%')  -- trigram index
   ),
   grouped as (
     select
@@ -576,13 +703,13 @@ as $$
       min(h.pprice) as min_price, max(h.pprice) as max_price,
       count(distinct h.pstore)::int as exact_stores,
       mode() within group (order by h.pkind) as kind,
-      max(h.in_name) as in_name, max(h.plain) as plain
+      max(h.in_name) as in_name, max(h.exact) as exact, max(h.plain) as plain
     from hits h
     where h.in_name >= 0.5                                                -- half the words
     group by h.norm
   ),
   top as materialized (
-    select g.*, (2 * g.in_name + g.plain + 0.15 * least(g.exact_stores, 5))::real as score,
+    select g.*, (2 * g.in_name + g.exact + g.plain + 0.15 * least(g.exact_stores, 5))::real as score,
            -- first word, or for a store brand the first product word ("Spar Fresh Baguette" → baguette)
            coalesce(
              case when public.lead_word(g.name) = any(public.store_brands())
