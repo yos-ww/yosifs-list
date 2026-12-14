@@ -24,6 +24,8 @@ export type Match = {
   is_main?: boolean;
   /** False when the source says out of stock. The database leaves those out; this is a second check. */
   in_stock?: boolean;
+  /** Loose produce priced per kg: how many of this product make your amount (500g for 1kg → 2). */
+  qty_factor?: number | null;
 };
 
 export type PricedProduct = {
@@ -31,8 +33,10 @@ export type PricedProduct = {
   name: string;
   size: string;
   image: string;
-  /** Price for one, in QAR. */
+  /** Price for one, in QAR (loose produce: scaled to the amount you picked, see `note`). */
   price: number;
+  /** Loose produce priced per kg, e.g. "≈1kg (2 × 500g)". */
+  note?: string;
   sourceUrl?: string;
   /** False when this is only a same-kind alternative (never chosen automatically). */
   isMain: boolean;
@@ -59,13 +63,30 @@ export type Receipt = {
   missing: number;
 };
 
-function toPriced(m: Match): PricedProduct {
+/** 2 → "2", 0.5 → "0.5", 0.3333 → "0.33". */
+function formatFactor(f: number): string {
+  return String(Math.round(f * 100) / 100);
+}
+
+/**
+ * `pickedSize` is the size of the product on the list (e.g. "1kg"). Loose fruit and veg sold by
+ * weight are compared per kg: Al Meera's "Cucumber Jordan Approx 500g" at 1.50 counts as 3.00 for 1kg.
+ */
+function toPriced(m: Match, pickedSize?: string): PricedProduct {
+  const factor = Number(m.qty_factor ?? 1) || 1;
+  const scaled = Math.abs(factor - 1) > 0.001;
+  const size = m.size ?? "";
   return {
     id: String(m.product_id),
     name: m.name,
-    size: m.size ?? "",
+    size,
     image: m.image_url ?? "",
-    price: Number(m.price_qar),
+    price: Math.round(Number(m.price_qar) * factor * 100) / 100,
+    note: scaled
+      ? pickedSize
+        ? `≈${pickedSize} (${formatFactor(factor)} × ${size || "pack"})`
+        : "priced per kg"
+      : undefined,
     sourceUrl: m.source_url ?? undefined,
     isMain: m.is_main !== false,
   };
@@ -95,7 +116,7 @@ export function buildReceipts(
     const lines: ReceiptLine[] = items.map((item, i) => {
       const options = (byStore.get(store.id)?.get(i + 1) ?? [])
         .sort((a, b) => a.rank - b.rank)
-        .map(toPriced);
+        .map((m) => toPriced(m, item.product?.size || undefined));
       const picked = choices[`${store.id}:${item.id}`];
       // The user's pick wins; otherwise only a real match counts. Same-kind alternatives are
       // offered but never chosen automatically, so the store comparison stays like-for-like.

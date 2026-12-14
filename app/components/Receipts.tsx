@@ -327,7 +327,14 @@ function Line({
           </span>
           {/* Size on its own line so it never gets cut off, next to the "N more" button. */}
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-500">
-            {size && <span className="shrink-0">{size}</span>}
+            {/* Loose produce priced per kg shows how the price was worked out, e.g. "≈1kg (2 × 500g)". */}
+            {line.product?.note ? (
+              <span className="shrink-0" title="Sold by weight: priced for the amount on your list">
+                {line.product.note}
+              </span>
+            ) : (
+              size && <span className="shrink-0">{size}</span>
+            )}
             {line.alternatives.length > 0 && (
               // Always visible so people know they can pick another option.
               <button
@@ -380,7 +387,9 @@ function Line({
             >
               <ProductThumb src={alt.image} className="size-7" />
               <span className="min-w-0 flex-1 leading-snug text-neutral-300">
-                {withSize(alt.name, alt.size)}              </span>
+                {withSize(alt.name, alt.size)}
+                {alt.note && <span className="text-neutral-500"> · {alt.note}</span>}
+              </span>
               <span className="shrink-0 font-mono tabular-nums text-neutral-400">{formatQar(alt.price)}</span>
             </button>
           ))}

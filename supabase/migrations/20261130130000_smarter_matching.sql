@@ -76,7 +76,8 @@ as $$
     'ethiopia', 'ecuador', 'colombia', 'philippine', 'vietnam', 'thailand', 'sri', 'lanka',
     'australia', 'zealand', 'usa', 'uk', 'holland', 'netherland', 'spain', 'italy', 'france',
     'greece', 'morocco', 'tunisia', 'chile', 'peru', 'brazil', 'argentina', 'mexico', 'yemen',
-    'south', 'africa', 'new'
+    'south', 'africa', 'new', 'zimbabwe', 'azerbaijan', 'serbia', 'ukraine', 'georgia', 'uzbekistan',
+    'armenia', 'poland', 'portugal', 'belgium', 'germany', 'japan', 'korea', 'indonesia', 'malaysia'
   ]
 $$;
 
@@ -261,6 +262,23 @@ as $$
   )::real
 $$;
 
+-- Hand-kept default products for a few everyday words where the plain rules pick something odd
+-- (owner can edit; 2026-12-14). Typing exactly the word (singular or plural) picks this product, as
+-- long as some store has it in stock. Word in folded form (no plural s): 'chip' covers "chips".
+-- Pick products sold at most stores, so the comparison is useful.
+create or replace function public.default_picks()
+returns table (word text, product text)
+language sql
+immutable
+as $$
+  values
+    ('water', 'Rayyan Natural Water 1.5L x 6'),          -- not Voss Artesian 500ml
+    ('tuna',  'Al Alali Fancy Meat Tuna In Water 170G'),  -- canned tuna, not fresh mackerel
+    ('juice', 'Baladna Long Life Juice Orange 1L'),      -- not freshly squeezed watermelon juice
+    ('chip',  'Master Chips Salt 45G'),                  -- crisps, not chocolate-chip rolls
+    ('sugar', 'Zain Fine White Sugar 2Kg')               -- plain white sugar, not brown
+$$;
+
 -- The product a typed word turns into on the list, e.g. "milk" → "Baladna Long Life Milk Full Fat 1L".
 -- Every typed word must be in the name (as a whole word). Returns the best few, best first.
 create or replace function public.pick_product(q text, max_results int default 1)
@@ -281,9 +299,16 @@ as $$
   with input as materialized (
     select lower(trim(q)) as typed, public.word_patterns(q, false) as pats, public.name_words(q) as tw
   ),
+  -- a hand-kept default for exactly this word (see default_picks), as a match key
+  hint as materialized (
+    select array_to_string(public.match_key_words(public.name_words(d.product)), ' ') as mk
+    from public.default_picks() d, input
+    where input.tw = array[d.word]
+  ),
   hits as materialized (
     select
       p.name, p.size, p.image_url, p.price_qar, p.store_id,
+      coalesce(p.match_key = any(array(select mk from hint)), false) as is_default,
       split_part(coalesce(p.category, ''), ' / ', 2) as kind,
       lower(regexp_replace(p.name, '\s+', ' ', 'g')) as norm,
       public.plain_score(input.tw, false, p.aisle_words, p.variants, p.plain_base) as plain
@@ -298,7 +323,7 @@ as $$
       min(h.name) as name, min(h.size) as size, max(h.image_url) as image_url,
       mode() within group (order by h.kind) as kind,
       min(h.price_qar) as min_price, count(distinct h.store_id)::int as stores,
-      max(h.plain) as plain
+      max(h.plain) as plain, bool_or(h.is_default) as is_default
     from hits h
     group by h.norm
   )
@@ -306,7 +331,7 @@ as $$
          (g.plain + 0.15 * least(g.stores, 5))::real as score
   from grouped g
   where g.image_url is not null                                          -- real photos only
-  order by score desc, g.stores desc, g.min_price asc, g.name
+  order by g.is_default desc, score desc, g.stores desc, g.min_price asc, g.name
   limit least(greatest(max_results, 1), 20);
 $$;
 
@@ -326,14 +351,23 @@ $$;
 -- Two names differ in a "variant" word: one says diet / sweet / frozen… and the other doesn't.
 -- Takes match keys (filler already removed), so "drink" in "Kinza Cola Soft Drink" doesn't count.
 -- The dropdown's store count and the receipts both use this, so they agree.
+-- Version words, checked here only (not stored, so adding one needs no recalculation): long-life vs
+-- fresh milk, regular vs light / zero / sugar-free (Coke Light ≠ Coca-Cola). 'lite' counts as 'light'.
+create or replace function public.version_words()
+returns text[]
+language sql
+immutable
+as $$ select array['long', 'uht', 'light', 'zero', 'free'] $$;
+
 create or replace function public.variant_words_differ(a text[], b text[])
 returns boolean
 language sql
 immutable
 as $$
   select exists (
-    select 1 from unnest(public.variant_words()) v
-    where (v = any(coalesce(a, '{}'))) <> (v = any(coalesce(b, '{}')))
+    select 1 from unnest(public.variant_words() || public.version_words()) v
+    where (v = any(coalesce(a, '{}')) or (v = 'light' and 'lite' = any(coalesce(a, '{}'))))
+       <> (v = any(coalesce(b, '{}')) or (v = 'light' and 'lite' = any(coalesce(b, '{}'))))
   )
 $$;
 
@@ -364,6 +398,29 @@ as $$
     else exists (select 1 from s sa join s sb on sa.side = 'a' and sb.side = 'b' and sa.fam = sb.fam
                  where abs(sa.amt - sb.amt) <= 0.05 * greatest(sa.amt, sb.amt))
   end
+$$;
+
+-- Loose fruit and veg (sold by weight): compared per kg, so Al Meera's "Cucumber Jordan Approx 500g"
+-- is the same product as "Cucumber 1Kg" at twice its price. Only these aisles (not dates & dried
+-- fruits, cut fruit or herbs). Owner's choice, 2026-12-14.
+create or replace function public.is_loose_produce(category text)
+returns boolean
+language sql
+immutable
+as $$
+  select lower(coalesce(category, '')) ~ '^fruits vegetables / (fresh fruits|fresh vegetables|fruits|vegetables|organic vegetables)$'
+$$;
+
+-- A weight in grams from a match key ('500g' → 500, '1kg' → 1000), or null if it has none.
+create or replace function public.weight_grams(k text[])
+returns numeric
+language sql
+immutable
+as $$
+  select substring(w from '^\d+(?:\.\d+)?')::numeric * case when w ~ 'kg$' then 1000 else 1 end
+  from unnest(coalesce(k, '{}')) w
+  where w ~ '^\d+(\.\d+)?(kg|gms?|gr|g)$' and substring(w from '^\d+(?:\.\d+)?')::numeric > 0
+  limit 1
 $$;
 
 -- A name's lead word: its first real word, which is usually the brand ("Kinza", "Almarai", "Coca").
@@ -614,7 +671,8 @@ returns table (
   score      real,
   rank       int,
   is_main    boolean,
-  in_stock   boolean   -- always true now (out-of-stock products are left out); kept so the columns don't change
+  in_stock   boolean,  -- always true now (out-of-stock products are left out); kept so the columns don't change
+  qty_factor real      -- loose produce priced per kg: how many of this product make your amount (500g for 1kg → 2)
 )
 language sql
 stable
@@ -693,19 +751,25 @@ as $$
              where q2.kind is not null and c0.in_stock
                and c0.match_key = array_to_string(q2.real_words, ' ')
                and c.w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')
-               and not c.w = any(q2.kind_words)) as home_words
+               and not c.w = any(q2.kind_words)) as home_words,
+      -- loose fruit and veg (see is_loose_produce): your weight in grams, and your words without
+      -- sizes, counts or countries ("Cucumber 1Kg" → {cucumber})
+      coalesce(q2.kind ~ '^(fresh fruits|fresh vegetables|fruits|vegetables|organic vegetables)$', false) as produce,
+      public.weight_grams(q2.real_words) as qgrams,
+      array(select w from unnest(public.without_store_brand(q2.lead, q2.real_words)) w
+             where w !~ '^\d' and not w = any(public.origin_words())) as prod_words
     from q2
   )
   select
     q2.idx, s.store_id, s.id, s.name, s.size, s.category,
-    s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main, s.in_stock
+    s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main, s.in_stock, s.qty_factor::real
   from q3 as q2
   cross join lateral (
     select p.id, p.store_id, p.name, p.size, p.category, p.price_qar, p.image_url, p.source_url,
-      p.in_stock, sc.score, sc.is_main,
+      p.in_stock, sc.score, sc.is_main, m.qty_factor,
       row_number() over (
         partition by p.store_id
-        order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
+        order by sc.is_main desc, sc.score desc, p.price_qar * m.qty_factor asc, p.id     -- produce: per kg
       ) as rn
     from (
       -- Same product: has all of your real (non-size) words, or all but one.     (GIN index on words)
@@ -766,6 +830,13 @@ as $$
     cross join lateral (select string_to_array(coalesce(p.match_key, ''), ' ') as mk,
                                public.without_store_brand(p.lead_word, string_to_array(coalesce(p.match_key, ''), ' ')) as cmp) pk
     cross join lateral (
+      -- loose produce on both sides: this product's weight ("Onion Red Kg" / "per kg" = 1000 g) and
+      -- its words without sizes, counts or countries
+      select q2.produce and public.is_loose_produce(p.category) as both,
+             coalesce(public.weight_grams(pk.mk), case when lower(p.name) ~ '\m(per\s*)?kg\M' then 1000 end) as grams,
+             array(select w from unnest(pk.cmp) w where w !~ '^\d' and not w = any(public.origin_words())) as words
+    ) pr
+    cross join lateral (
       select
         -- share of your real words found in this product's match key (its real words)
         (select count(*) from unnest(q2.real_words) w where w = any(pk.mk))::real
@@ -784,7 +855,11 @@ as $$
         coalesce(p.dept_words && q2.dept, false) as in_dept,
         -- in the aisle where this store keeps a product with exactly your words
         exists (select 1 from unnest(p.aisle_words) w where p.store_id || ':' || w = any(q2.home_aisles)) as in_home,
-        coalesce(q2.qsize = any(pk.mk), false) as same_size,
+        coalesce(q2.qsize = any(pk.mk), false)
+          or (pr.both and q2.qgrams is not null and pr.grams is not null) as same_size,   -- produce: any weight
+        case when pr.both and q2.qgrams > 0 and pr.grams > 0 then q2.qgrams / pr.grams else 1 end as qty_factor,
+        2.0 * (select count(*) from unnest(q2.prod_words) w where w = any(pr.words))::real
+          / (greatest(1, cardinality(q2.prod_words)) + greatest(1, cardinality(pr.words))) as shared_produce,
         word_similarity(q2.q, p.name) as fuzzy,
         -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
         least(3, (select count(*) from unnest(coalesce(p.variants, '{}')) v
@@ -802,6 +877,14 @@ as $$
       -- "drink" doesn't count), the same size (within 5%, units converted; other sizes become
       -- alternatives), the same brand, no swapped words, and same multipack-ness.
       select case when q2.kind is null then m.in_name >= q2.main_min
+                  -- loose produce: same words (sizes and countries aside) and a known weight, any amount
+                  when pr.both and q2.qgrams is not null
+                  then m.shared_produce >= 0.75 and pr.grams is not null
+                       and not public.variant_words_differ(q2.real_words, pk.mk)
+                       and public.leads_match(q2.lead, q2.cmp_words, p.lead_word, pk.cmp)
+                       and not public.names_swap_words(q2.prod_words, pr.words)
+                       and not m.frozen_diff
+                       and p.words @> q2.origin
                   else m.shared >= 0.75 and not public.variant_words_differ(q2.real_words, pk.mk)
                        and public.sizes_match(q2.real_words, pk.mk)
                        and public.leads_match(q2.lead, q2.cmp_words, p.lead_word, pk.cmp)
