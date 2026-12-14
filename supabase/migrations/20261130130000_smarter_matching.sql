@@ -327,6 +327,36 @@ as $$
   )
 $$;
 
+-- Same size? Takes match keys. Sizes are converted first ('1l', '1000ml' and '1litre' are all
+-- 1000 ml; '1kg' = '1000g'), and sizes within 5% of each other count as the same (1.75L and 1.8L of
+-- the same milk). Volume never matches weight. If neither name has a size they match; if only one
+-- does, they don't (we can't tell it's the same size).
+create or replace function public.sizes_match(a text[], b text[])
+returns boolean
+language sql
+immutable
+as $$
+  with s as (
+    select side,
+           case when unit ~ '^(kg|g|gm|gr)' then 'g' else 'ml' end as fam,
+           num * case when unit ~ '^(kg|l)' then 1000 else 1 end as amt  -- l, ltr, litre, liter, kg
+    from (
+      select side, substring(w from '^\d+(?:\.\d+)?')::numeric as num, substring(w from '[a-z]+$') as unit
+      from (select 'a' as side, unnest(coalesce(a, '{}')) as w
+            union all
+            select 'b', unnest(coalesce(b, '{}'))) x
+      where public.is_size_word(w)
+    ) y
+    where num > 0
+  )
+  select case
+    when not exists (select 1 from s) then true
+    when not exists (select 1 from s where side = 'a') or not exists (select 1 from s where side = 'b') then false
+    else exists (select 1 from s sa join s sb on sa.side = 'a' and sb.side = 'b' and sa.fam = sb.fam
+                 where abs(sa.amt - sb.amt) <= 0.05 * greatest(sa.amt, sb.amt))
+  end
+$$;
+
 -- Dropdown suggestions: same columns as before, now ranked by the plainness score, and store_count
 -- counts stores with near-identical names (75% of words), like the receipts do.
 drop function if exists public.suggest_products(text, int);
@@ -391,8 +421,8 @@ as $$
   select
     t.name, t.size, t.image_url, t.min_price, t.max_price,
     -- Stores with the same product, by the receipts' rules: keys sharing 75% of their words both
-    -- ways, no variant word on one side only (diet, sweet…), and multipack only matches multipack.
-    -- (Only names sharing its first word, e.g. the brand, are checked, to stay quick.)
+    -- ways, no variant word on one side only (diet, sweet…), same size (within 5%), and multipack only
+    -- matches multipack. (Only names sharing its first word, e.g. the brand, are checked, to stay quick.)
     greatest(t.exact_stores, (
       select count(distinct h.pstore)::int
       from hits h
@@ -401,6 +431,7 @@ as $$
         and 2.0 * (select count(*) from unnest(t.mk) w where w = any(h.mk))
             >= 0.75 * (cardinality(t.mk) + cardinality(h.mk))
         and not public.variant_words_differ(t.mk, h.mk)
+        and public.sizes_match(t.mk, h.mk)
         and public.is_multipack(h.pname || ' ' || coalesce(h.psize, ''))
             = public.is_multipack(t.name || ' ' || coalesce(t.size, ''))
     )) as store_count,
@@ -576,9 +607,11 @@ as $$
     cross join lateral (
       -- Same product? Typed words: at least half of them in the name. Picked products: the names
       -- share 75% of their real words (both ways), no variant word on one side only (filler like
-      -- "drink" doesn't count), and same multipack-ness.
+      -- "drink" doesn't count), the same size (within 5%, units converted; other sizes become
+      -- alternatives), and same multipack-ness.
       select case when q2.kind is null then m.in_name >= q2.main_min
                   else m.shared >= 0.75 and not public.variant_words_differ(q2.real_words, pk.mk)
+                       and public.sizes_match(q2.real_words, pk.mk)
                        and not m.multi_diff
                        and not m.frozen_diff
                        and p.words @> q2.origin end as ok          -- picked Egypt → must say Egypt
