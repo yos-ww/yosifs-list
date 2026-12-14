@@ -507,19 +507,25 @@ as $$
     -- Stores with the same product, by the receipts' rules: keys sharing 75% of their words both
     -- ways, same brand, no swapped words, no variant word on one side only (diet, sweet…), same size
     -- (within 5%), and multipack only matches multipack. (Only names sharing its first word are
-    -- checked, to stay quick.)
+    -- checked, to stay quick. The quick word tests run first; the slower brand / swapped-word checks
+    -- run only on the few names left, or "baladna" takes over 3 s and the dropdown shows nothing.)
     greatest(t.exact_stores, (
-      select count(distinct h.pstore)::int
-      from hits h
-      where (t.first_word is null or h.nw @> array[t.first_word])
-        and cardinality(t.mk) > 0
-        and 2.0 * (select count(*) from unnest(t.mk) w where w = any(h.mk))
-            >= 0.75 * (cardinality(t.mk) + cardinality(h.mk))
-        and public.leads_match(t.lead, t.mk, h.plead, h.mk)
-        and not public.names_swap_words(t.mk, h.mk)
-        and not public.variant_words_differ(t.mk, h.mk)
-        and public.sizes_match(t.mk, h.mk)
-        and public.is_multipack(h.pname || ' ' || coalesce(h.psize, ''))
+      select count(distinct c.pstore)::int
+      from (
+        -- quick tests first: shares the first word and 75% of the words (both ways)
+        select h.pstore, h.pname, h.psize, h.plead, h.mk
+        from hits h
+        where (t.first_word is null or h.nw @> array[t.first_word])
+          and cardinality(t.mk) > 0
+          and 2.0 * (select count(*) from unnest(t.mk) w where w = any(h.mk))
+              >= 0.75 * (cardinality(t.mk) + cardinality(h.mk))
+        offset 0                    -- keeps the slower checks below from running on every name
+      ) c
+      where public.leads_match(t.lead, t.mk, c.plead, c.mk)
+        and not public.names_swap_words(t.mk, c.mk)
+        and not public.variant_words_differ(t.mk, c.mk)
+        and public.sizes_match(t.mk, c.mk)
+        and public.is_multipack(c.pname || ' ' || coalesce(c.psize, ''))
             = public.is_multipack(t.name || ' ' || coalesce(t.size, ''))
     )) as store_count,
     t.score, t.kind
