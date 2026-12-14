@@ -1,5 +1,24 @@
 # Price check: is Rafeeq accurate?
 
+## Round 3: is Rafeeq still updating? (14 Dec 2026)
+
+Re-read 30 popular products sold at all 4 chains (124 listings) and compared with our 26–29 Nov prices (read-only, 1 request/s).
+
+| Chain | Prices changed (of ~31) | Examples |
+|---|---:|---|
+| Al Meera | 3 | Baladna Fresh Laban Low Fat 1L 8.00 → 9.50; Laban 200ml 1.75 → 2.25; Mocha Latte 200ml 2.50 → 3.25 |
+| Spar | 7 | Same Baladna rises; American Garden pasta sauce 680g 15.25 → 22.00; Al Islami Chicken Popcorn 16.25 → 14.75 |
+| Carrefour | 3 | American Garden peanut butter 454g 23.50 → 27.75, 340g 13.50 → 15.75; pasta sauce 12.00 → 14.25 |
+| Monoprix | 0 | No changes |
+
+**Owner checked Carrefour's own website (14 Dec):** American Garden Natural Crunchy and Natural Honey Peanut Butter 454g are **26.50**. Rafeeq shows **26.50** for both; our saved prices were 23.50 / 23.75. **Rafeeq keeps Carrefour current; our copy was behind.**
+
+**Open question, Monoprix:** Baladna's rise shows at Al Meera and Spar but not at Carrefour or Monoprix on Rafeeq. To settle it, check Baladna Fresh Laban Low Fat 1L on Talabat's Monoprix page (Rafeeq says 8.00; around 9.50 means Rafeeq is behind for Monoprix).
+
+**Result:** a full refresh of the 4 chains was started the same day.
+
+---
+
 ## Round 2: every chain (Rafeeq prices from 26 Nov 2026)
 
 Check each on **Talabat** (that chain's page) and the **chain's own website/app** if it has one.
