@@ -333,7 +333,7 @@ function Line({
           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-500">
             {size && <span className="shrink-0">{size}</span>}
             {line.product?.maybeOut && (
-              // The source says out of stock, but those flags are often wrong (e.g. Lulu), so we show it.
+              // The source says out of stock, but those flags are often wrong, so we show it.
               <span className="truncate text-amber-300/80" title="The store's listing says out of stock">
                 may be out of stock
               </span>

@@ -43,10 +43,12 @@ What each source's **robots.txt** and **terms of use** say about automated acces
   - No explicit robots/scraping clause; no governing-law clause in the text.
 - **What it means:** copying Lulu website prices into our database and publishing them (even by hand, via a browser helper) breaches 4.1 without **written permission**. Prices are "mere data" under Qatar copyright law (Law 7/2002 Art. 4(3)), so the risk is contractual, not criminal, but it's still a clear no from Lulu. **In-store shelf prices are not website content**, so visitor corrections ("Fix this price") and in-store checks are fine.
 - **Plan:** (1) ask Lulu for written permission or a feed (4.1 names this route; contact: customerservice@luluhypermarket.com); (2) label Lulu's receipt meanwhile; (3) Phase 6 in-store corrections. Rafeeq's Lulu data is stale (owner check: 2 of 10 right, see `docs/price-check.md`).
+- **Decision (2026-12-14): Lulu removed from the site.** Labelling wasn't enough: a price that's right 2 times in 10 could crown Lulu "cheapest" by mistake. The Lulu store and its products were deleted (`supabase/migrations/20261214120000_remove_lulu.sql`), and Lulu is commented out of the scraper's chain list. **Lulu comes back only with a good source:** Lulu's written permission or a feed (step 1 above), or enough in-store prices from Phase 6. To re-add it, delete that migration file and uncomment Lulu in `scrapers/rafeeq.py`.
+- **Side note (checked 2026-12-14):** all 23 of Rafeeq's grocery sitemaps, for every store, were last changed on 29 Jul 2026, so the sitemap date says nothing about one chain. Prices come from the product pages, which are built fresh on each visit. The evidence against Lulu is the owner's price check, not the sitemap date. Products added to any store after 29 Jul aren't in the sitemaps, so we can't see them.
 - Not legal advice. A Qatar-qualified lawyer is the way to be certain if the project ever becomes commercial.
 
 ## What this means for Phase 4
-1. **Main source: Rafeeq** (sitemap → product page JSON-LD) for Al Meera, Carrefour and Lulu, all from one scraper with one job per store.
+1. **Main source: Rafeeq** (sitemap → product page JSON-LD) for Al Meera, Carrefour, Spar and Monoprix, all from one scraper. (Lulu was removed 2026-12-14; see above.)
 2. **Check next:** Al Meera's own app API, and whether Snoonu's product pages include prices and which stores they cover. These are backups and cross-checks.
 3. Rafeeq's and Snoonu's terms forbid scraping; the owner has accepted that risk. Asking them for written permission is still a good idea, since both say "unless … permission in writing".
 4. Prices on delivery apps can differ from in-store prices. Label the source.

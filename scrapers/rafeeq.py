@@ -45,7 +45,9 @@ PRODUCTS_FILE = DATA_DIR / "rafeeq_products.jsonl"
 CHAINS = {
     "almeera": ("Al Meera", "al-meera"),
     "carrefour": ("Carrefour", "carrefour"),
-    "lulu": ("Lulu", "lulu-hypermarket"),
+    # Lulu removed 2026-12-14 (owner's decision): Rafeeq's Lulu prices are mostly out of date.
+    # Before adding it back, delete supabase/migrations/20261214120000_remove_lulu.sql.
+    # "lulu": ("Lulu", "lulu-hypermarket"),
     "spar": ("Spar", "spar"),
     "monoprix": ("Monoprix", "monoprix"),
     # Not on Rafeeq (checked 2026-11-26), kept so they're picked up if they join:

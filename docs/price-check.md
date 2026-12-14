@@ -150,6 +150,7 @@ Rafeeq marks ~70% of its Lulu listings out of stock (other chains: 0–33%), so 
 | Rayyan Mineral Water 1.5 Litres 5+1 | 5.75 (out of stock) | 7.00 | ❌ Price wrong |
 
 **Verdict: Rafeeq's Lulu data is unreliable (2 of 10 right)**: stale prices, products Lulu no longer sells, and wrong stock flags. Compare the other chains: 17 of 19 exact. Since 1 Dec 2026 the site shows out-of-stock items with a "may be out of stock" note instead of hiding them.
+**Outcome (14 Dec 2026): Lulu removed from the site** until there's a good source; see `docs/scraping-notes.md`.
 
 Lulu's robots.txt (gcc.luluhypermarket.com, checked 1 Dec 2026) allows product pages for general crawlers (`User-Agent: *`; blocks only search, cart, account, api…), asks for `Crawl-delay: 1`, and lists a Qatar sitemap (`/en-qa/sitemap.xml`). The site is behind Cloudflare, so a direct scraper is only an option if plain requests work without a challenge (we never get around a block).
 

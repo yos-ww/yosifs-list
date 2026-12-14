@@ -7,7 +7,7 @@ A free website for **Doha, Qatar**. The user types a grocery list and sees which
 - Next.js 16 rules: `AGENTS.md`. **Read the bundled docs in `node_modules/next/dist/docs/` before using a Next.js API**, because they have changed from older versions.
 
 ## Current phase
-**Phase 4: full Rafeeq scrape done** (2026-11-26 → 2026-11-30, 16 slices; 124,223 products in the database). Search was rewritten afterwards to stay fast at this size (`20261130120000_fast_search.sql`; anon role has a 3 s statement timeout). The owner verified prices (17/19 exact vs store sites; see `docs/price-check.md`). Chains: Al Meera, Carrefour, Lulu, Spar, Monoprix.
+**Phase 4: full Rafeeq scrape done** (2026-11-26 → 2026-11-30, 16 slices; 124,223 products in the database). Search was rewritten afterwards to stay fast at this size (`20261130120000_fast_search.sql`; anon role has a 3 s statement timeout). The owner verified prices (17/19 exact vs store sites; see `docs/price-check.md`). Chains: Al Meera, Carrefour, Spar, Monoprix. **Lulu was removed on 2026-12-14** (owner's decision: Rafeeq's Lulu prices were 2 of 10 right; see `docs/scraping-notes.md`). It comes back only with a good source, such as Lulu's written permission or a feed. To re-add it, delete `20261214120000_remove_lulu.sql` and uncomment Lulu in `scrapers/rafeeq.py`.
 The nightly refresh schedule is **commented out** in `scrape.yml`; turn it on only with the owner's OK once the full run is done.
 Next (owner's plan): "Fix this price" / "Not in store?" buttons (Phase 6), then a soft launch to 20–50 people. Store/app outreach happens after launch, once there are numbers.
 - **Database changes:** add or edit SQL in `supabase/migrations/` and push. The "Update database" Action re-runs **every** file in order with psql, so every migration must be safe to re-run (`if not exists`, `create or replace`, `drop policy if exists`). Never ask the owner to paste SQL.
@@ -18,7 +18,7 @@ _Update this line whenever a phase starts or finishes._
 ## Hard rules from the vision (don't break these)
 - **Design:** minimal and black, with *Yosif's List* in a classy italic serif at the top. Products show real store photos, never icons.
 - **No money:** no ads, subscriptions, affiliate links or tracking. Budget is about $10–20 a month at most, so use free tiers and **ask the owner before adding anything paid.** The owner's GitHub/LinkedIn logos (top right, `lib/site.ts`) are wanted and are not an ad. Keep them logos only, with no "by Yosif" text.
-- **Scope:** Doha only, English only (Arabic later). Stores: Carrefour, Lulu, Al Meera first.
+- **Scope:** Doha only, English only (Arabic later). Stores: Carrefour, Lulu, Al Meera first (Lulu paused since 2026-12-14; see above).
 - **Searches never scrape live.** They read saved prices from the database.
 - **Scrapers are plain scripts, never AI.** One small scraper per store, gentle request rates, run on a schedule by GitHub Actions.
 - **Scraping boundaries (owner's decision; see `docs/scraping-notes.md`):** public pages only, no logins, respect robots.txt paths, at least 1 s between requests, and **never get around a block** (Cloudflare/Akamai challenges, CAPTCHAs, 403s). If a source asks us to stop, stop and remove its data.
