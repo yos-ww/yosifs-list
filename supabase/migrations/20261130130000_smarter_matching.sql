@@ -19,7 +19,12 @@
 -- Used by pick_product() (the product a typed word turns into on the list) and by the dropdown.
 -- The dropdown shows each product once (stores' differently worded names share a "match key") and
 -- its "N stores" counts stores with the same product, like the receipts, so the two numbers agree.
+-- "Same product at another store": see the receipts section of search_list below (brand must match,
+-- no swapped words, no one-sided variant word, same size, multipack only with multipack).
 -- Safe to re-run (the migrate workflow re-runs every file).
+
+-- Spelling distance (levenshtein), for words that are just spellings of each other (yoghurt/yogurt).
+create extension if not exists fuzzystrmatch with schema extensions;
 
 -- An earlier draft of this file computed everything per search (too slow); remove it.
 drop function if exists public.plain_score(text[], boolean, text, text, text);
@@ -52,7 +57,8 @@ as $$
   select array[
     'approx', 'approximately', 'carbonated', 'carb', 'carb.drnk', 'drink', 'drin', 'drnk', 'csd',
     'can', 'tin', 'bottle', 'jar', 'pack', 'bag', 'pc', 'pcs', 'piece', 'x', 'per', 'with', 'and',
-    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh'
+    'the', 'of', 'in', 'ml', 'kg', 'gm', 'gr', 'ltr', 'litre', 'liter', 'fresh',
+    'soft'                                       -- "soft drink" (owner's choice, 2026-12-14)
   ]
 $$;
 
@@ -94,10 +100,12 @@ as $$
   select coalesce(array_agg(distinct t order by t), '{}')
   from unnest(coalesce(words, '{}')) as w
   cross join lateral unnest(case
-    when w ~ '^\d+(\.\d+)?(ml|ltr|l|kg|gms?|gr|g)x\d+$'
-      then array[regexp_replace(w, 'x\d+$', ''), regexp_replace(w, '^.*x', '')]
+    when w ~ '^\d+(\.\d+)?(ml|ltr|l|kg|gms?|gr|g)x\d+(pc|piece)?$'           -- "250mlx30pieces" too
+      then array[regexp_replace(w, 'x\d+(pc|piece)?$', ''), regexp_replace(w, '^.*x(\d+).*$', '\1')]
     when w ~ '^\d+x\d+(\.\d+)?(ml|ltr|l|kg|gms?|gr|g)$'
       then array[regexp_replace(w, 'x.*$', ''), regexp_replace(w, '^\d+x', '')]
+    when w ~ '^\d+(pc|piece)$'                                                 -- "30pcs", "6 pieces" → '30', '6'
+      then array[regexp_replace(w, '(pc|piece)$', '')]
     else array[w] end) as t
   where not t = any(public.noise_words())
 $$;
@@ -187,7 +195,7 @@ create or replace function public.match_rules_version()
 returns int
 language sql
 immutable
-as $$ select 7 $$;
+as $$ select 8 $$;
 
 -- Stored once per product. A trigger fills them in whenever the scraper writes a product, and the
 -- update below recalculates rows made with older rules (only runs after a version bump do real work).
@@ -198,7 +206,8 @@ alter table public.products
   add column if not exists variants    text[],
   add column if not exists plain_base  real,
   add column if not exists dept_words  text[],
-  add column if not exists match_key   text;
+  add column if not exists match_key   text,
+  add column if not exists lead_word   text;
 
 create or replace function public.products_fill_match_columns()
 returns trigger
@@ -211,6 +220,7 @@ begin
   new.plain_base  := public.product_plain_base(new.name, new.category, new.size);
   new.dept_words  := public.name_words(split_part(coalesce(new.category, ''), ' / ', 1));
   new.match_key   := array_to_string(public.match_key_words(new.words), ' ');
+  new.lead_word   := public.lead_word(new.name);
   new.match_version := public.match_rules_version();
   return new;
 end;
@@ -356,6 +366,80 @@ as $$
   end
 $$;
 
+-- A name's lead word: its first real word, which is usually the brand ("Kinza", "Almarai", "Coca").
+-- Skips filler, plain numbers, sizes and counts ("250ml", "30pcs"), and "al"/"el" ("Al Maha" → 'maha').
+-- Words starting with a digit are skipped; brands with a digit inside still count ("C2"). Stored per product.
+create or replace function public.lead_word(pname text)
+returns text
+language sql
+immutable
+as $$
+  select y.w
+  from (
+    select regexp_replace(regexp_replace(btrim(x.t, '.'), 'oes$', 'o'), 's$', '') as w, x.i
+    from unnest(regexp_split_to_array(lower(coalesce(pname, '')), '[^a-z0-9.]+')) with ordinality as x (t, i)
+  ) y
+  where length(y.w) > 1 and y.w ~ '[a-z]'
+    and y.w !~ '^\d'                      -- sizes, counts, "100x1.5g"
+    and not y.w = any(public.noise_words()) and y.w not in ('al', 'el')
+  order by y.i
+  limit 1
+$$;
+
+-- Hand-kept word pairs that mean the same product, so borderline real matches aren't lost.
+-- Add a row per pair (folded form: no plural s). Order within a pair doesn't matter.
+create or replace function public.same_meaning_words()
+returns table (a text, b text)
+language sql
+immutable
+as $$
+  values
+    ('natural', 'mineral')     -- Rayyan "Natural Water" = Rayyan "Mineral Water"
+$$;
+
+-- Two words count as the same: equal, a hand-kept pair, or just a spelling difference
+-- (5+ letters, 1 letter apart; 7+ letters, 2 apart): yoghurt/yogurt, labaneh/labneh, cornflake/cornflaxe.
+create or replace function public.words_equivalent(x text, y text)
+returns boolean
+language sql
+immutable
+as $$
+  select x = y
+      or exists (select 1 from public.same_meaning_words() p
+                 where (p.a = x and p.b = y) or (p.a = y and p.b = x))
+      or (x !~ '\d' and y !~ '\d' and least(length(x), length(y)) >= 5
+          and extensions.levenshtein(x, y)
+              <= case when least(length(x), length(y)) >= 7 then 2 else 1 end)
+$$;
+
+-- Swapped words: EACH name has a word the other lacks (after spellings and hand-kept pairs), e.g.
+-- "KDD Orange Juice" vs "Alrabie Orange Juice", "Chipotle Mayonnaise" vs "Lemon Mayonnaise".
+-- Then they aren't the same product. A word on one side only is fine ("Kinza Cola" vs
+-- "Kinza Cola Premium"). Sizes are left to sizes_match(); pack counts do count ('6' vs '30').
+-- Takes match keys (filler already removed).
+create or replace function public.names_swap_words(a text[], b text[])
+returns boolean
+language sql
+immutable
+as $$
+  with ua as (select w from unnest(coalesce(a, '{}')) w where not w = any(coalesce(b, '{}')) and not public.is_size_word(w)),
+       ub as (select w from unnest(coalesce(b, '{}')) w where not w = any(coalesce(a, '{}')) and not public.is_size_word(w))
+  select exists (select 1 from ua where not exists (select 1 from ub where public.words_equivalent(ua.w, ub.w)))
+     and exists (select 1 from ub where not exists (select 1 from ua where public.words_equivalent(ua.w, ub.w)))
+$$;
+
+-- Brand must match: each name's lead word (see lead_word) must be in the other name (spellings and
+-- hand-kept pairs allowed). If "same product" is ever loosened, the brand should be the LAST thing
+-- allowed to differ. Takes lead words and match keys.
+create or replace function public.leads_match(lead_a text, a text[], lead_b text, b text[])
+returns boolean
+language sql
+immutable
+as $$
+  select (lead_a is null or exists (select 1 from unnest(coalesce(b, '{}')) w where public.words_equivalent(lead_a, w)))
+     and (lead_b is null or exists (select 1 from unnest(coalesce(a, '{}')) w where public.words_equivalent(lead_b, w)))
+$$;
+
 -- Dropdown suggestions: same columns as before, now ranked by the plainness score, and store_count
 -- counts stores with near-identical names (75% of words), like the receipts do.
 drop function if exists public.suggest_products(text, int);
@@ -381,7 +465,7 @@ as $$
   hits as materialized (
     select
       pr.name as pname, pr.size as psize, pr.image_url as pimage,
-      pr.price_qar as pprice, pr.store_id as pstore, pr.words as nw,
+      pr.price_qar as pprice, pr.store_id as pstore, pr.words as nw, pr.lead_word as plead,
       split_part(coalesce(pr.category, ''), ' / ', 2) as pkind,
       -- same product, differently named by each store → same key (one dropdown row)
       coalesce(nullif(pr.match_key, ''), lower(regexp_replace(pr.name, '\s+', ' ', 'g'))) as norm,
@@ -412,7 +496,8 @@ as $$
   ),
   top as materialized (
     select g.*, (2 * g.in_name + g.plain + 0.15 * least(g.exact_stores, 5))::real as score,
-           (public.name_words(split_part(lower(btrim(g.name)), ' ', 1)))[1] as first_word
+           (public.name_words(split_part(lower(btrim(g.name)), ' ', 1)))[1] as first_word,
+           public.lead_word(g.name) as lead
     from grouped g
     order by score desc, g.exact_stores desc, g.min_price asc, g.name
     limit least(greatest(max_results, 1), 20)
@@ -420,8 +505,9 @@ as $$
   select
     t.name, t.size, t.image_url, t.min_price, t.max_price,
     -- Stores with the same product, by the receipts' rules: keys sharing 75% of their words both
-    -- ways, no variant word on one side only (diet, sweet…), same size (within 5%), and multipack only
-    -- matches multipack. (Only names sharing its first word, e.g. the brand, are checked, to stay quick.)
+    -- ways, same brand, no swapped words, no variant word on one side only (diet, sweet…), same size
+    -- (within 5%), and multipack only matches multipack. (Only names sharing its first word are
+    -- checked, to stay quick.)
     greatest(t.exact_stores, (
       select count(distinct h.pstore)::int
       from hits h
@@ -429,6 +515,8 @@ as $$
         and cardinality(t.mk) > 0
         and 2.0 * (select count(*) from unnest(t.mk) w where w = any(h.mk))
             >= 0.75 * (cardinality(t.mk) + cardinality(h.mk))
+        and public.leads_match(t.lead, t.mk, h.plead, h.mk)
+        and not public.names_swap_words(t.mk, h.mk)
         and not public.variant_words_differ(t.mk, h.mk)
         and public.sizes_match(t.mk, h.mk)
         and public.is_multipack(h.pname || ' ' || coalesce(h.psize, ''))
@@ -498,6 +586,7 @@ as $$
       lower(trim(qq.q)) as q,
       public.name_words(qq.q) as qwords,
       public.is_multipack(qq.q) as qmulti,
+      public.lead_word(qq.q) as lead,      -- brand of what you picked
       nullif(lower(trim(coalesce(kinds[qq.idx], ''))), '') as kind
     from unnest(queries[1:50]) with ordinality as qq (q, idx)
     where length(trim(qq.q)) > 0
@@ -608,10 +697,12 @@ as $$
       -- Same product? Typed words: at least half of them in the name. Picked products: the names
       -- share 75% of their real words (both ways), no variant word on one side only (filler like
       -- "drink" doesn't count), the same size (within 5%, units converted; other sizes become
-      -- alternatives), and same multipack-ness.
+      -- alternatives), the same brand, no swapped words, and same multipack-ness.
       select case when q2.kind is null then m.in_name >= q2.main_min
                   else m.shared >= 0.75 and not public.variant_words_differ(q2.real_words, pk.mk)
                        and public.sizes_match(q2.real_words, pk.mk)
+                       and public.leads_match(q2.lead, q2.real_words, p.lead_word, pk.mk)
+                       and not public.names_swap_words(q2.real_words, pk.mk)
                        and not m.multi_diff
                        and not m.frozen_diff
                        and p.words @> q2.origin end as ok          -- picked Egypt → must say Egypt
@@ -622,6 +713,7 @@ as $$
         (case when mm.ok
               then m.in_name + 0.4 * m.in_category + 0.2 * m.fuzzy - 0.6 * m.extra_vars
                    + case when m.same_size then 0.3 else 0 end      -- same size preferred
+                   + case when pk.mk = q2.real_words then 0.5 else 0 end  -- identical words: always the best match
               else 0.5 * m.fuzzy - 0.1 * m.extra_vars + 0.2 * m.in_kind
                    - case when m.frozen_diff then 0.3 else 0 end
                    + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
@@ -641,17 +733,31 @@ $$;
 grant execute on function public.search_list(text[], int, text[]) to anon, authenticated;
 
 -- ── Recalculate stored values for rows made with older rules ──────────────────────────────────
--- Fill rows made with older rules (124k products take a few minutes, so lift the time limit here only).
+-- Fill rows made with older rules, gently: 2,000 products at a time with a short pause between
+-- batches, so searches keep working while it runs (~94k products take a few minutes). Only batches
+-- that still have old rows are run, so this does nothing (and takes no time) once everything is current.
+-- Each generated statement runs on its own (psql \gexec), so each batch is saved as it finishes.
 set statement_timeout = 0;
-update public.products set
-  words       = public.name_words(name),
-  aisle_words = public.name_words(split_part(coalesce(category, ''), ' / ', 2)),
-  variants    = public.product_variants(name, category),
-  plain_base  = public.product_plain_base(name, category, size),
-  dept_words  = public.name_words(split_part(coalesce(category, ''), ' / ', 1)),
-  match_key   = array_to_string(public.match_key_words(public.name_words(name)), ' '),
-  match_version = public.match_rules_version()
-where match_version is distinct from public.match_rules_version();
+select format(
+         'update public.products set
+            words = public.name_words(name),
+            aisle_words = public.name_words(split_part(coalesce(category, %1$L), %2$L, 2)),
+            variants = public.product_variants(name, category),
+            plain_base = public.product_plain_base(name, category, size),
+            dept_words = public.name_words(split_part(coalesce(category, %1$L), %2$L, 1)),
+            match_key = array_to_string(public.match_key_words(public.name_words(name)), %3$L),
+            lead_word = public.lead_word(name),
+            match_version = public.match_rules_version()
+          where id >= %4$s and id < %5$s
+            and match_version is distinct from public.match_rules_version()',
+         '', ' / ', ' ', lo, lo + 2000),
+       'select pg_sleep(0.5)'
+from generate_series((select coalesce(min(id), 0) from public.products),
+                     (select coalesce(max(id), 0) from public.products), 2000) as lo
+where exists (select 1 from public.products
+              where id >= lo and id < lo + 2000
+                and match_version is distinct from public.match_rules_version())
+\gexec
 -- Tidy up after rewriting rows (quick when there's nothing to do) and refresh the planner's statistics.
 vacuum (analyze) public.products;
 reset statement_timeout;
