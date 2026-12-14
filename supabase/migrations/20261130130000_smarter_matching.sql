@@ -329,8 +329,8 @@ $$;
 
 -- Same size? Takes match keys. Sizes are converted first ('1l', '1000ml' and '1litre' are all
 -- 1000 ml; '1kg' = '1000g'), and sizes within 5% of each other count as the same (1.75L and 1.8L of
--- the same milk). Volume never matches weight. If neither name has a size they match; if only one
--- does, they don't (we can't tell it's the same size).
+-- the same milk). Volume never matches weight. If a name has no size, we can't tell, so it matches
+-- ("Apple Pink Lady" sold loose vs "Apple Pink Lady 1Kg"; "Lipton 100 Pcs" vs "Lipton 100 Sachets, 200g").
 create or replace function public.sizes_match(a text[], b text[])
 returns boolean
 language sql
@@ -350,8 +350,7 @@ as $$
     where num > 0
   )
   select case
-    when not exists (select 1 from s) then true
-    when not exists (select 1 from s where side = 'a') or not exists (select 1 from s where side = 'b') then false
+    when not exists (select 1 from s where side = 'a') or not exists (select 1 from s where side = 'b') then true
     else exists (select 1 from s sa join s sb on sa.side = 'a' and sb.side = 'b' and sa.fam = sb.fam
                  where abs(sa.amt - sb.amt) <= 0.05 * greatest(sa.amt, sb.amt))
   end
