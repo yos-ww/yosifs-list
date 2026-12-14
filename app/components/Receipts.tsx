@@ -203,26 +203,6 @@ export default function Receipts() {
           )}        </div>
       )}
 
-      {/* Big, hard-to-miss accuracy warning that asks people to report problems. */}
-      <div
-        role="note"
-        className="mb-8 w-full max-w-2xl rounded-2xl border border-amber-400/40 bg-amber-400/[0.07] px-5 py-4 text-left"
-      >
-        <p className="text-sm font-semibold text-amber-200">⚠ Prices may be out of date</p>
-        <p className="mt-1 text-sm text-amber-100/75">
-          Some items may not be in stock or have outdated prices. If anything looks wrong,{" "}
-          <span className="font-semibold text-amber-100">PLEASE</span> report it, even small things. Every
-          report makes the list more accurate for everyone.
-        </p>
-        <button
-          type="button"
-          onClick={() => setReportOpen(true)}
-          className="mt-3 rounded-full bg-amber-300 px-5 py-2 text-sm font-medium text-neutral-950 transition-colors hover:bg-amber-200"
-        >
-          Report a problem
-        </button>
-      </div>
-
       {/* Phones: swipe between receipts. Desktop: side by side. */}
       <div className="no-scrollbar -mx-4 flex w-screen snap-x snap-mandatory gap-4 overflow-x-auto px-[7.5vw] pb-2 pt-4 sm:mx-0 sm:w-full sm:flex-wrap sm:items-start sm:justify-center sm:gap-6 sm:overflow-visible sm:px-0">
         {receipts.map((r) => (
@@ -243,6 +223,26 @@ export default function Receipts() {
       {receipts.length > 1 && (
         <p className="mt-3 text-xs text-neutral-600 sm:hidden">Swipe to compare stores →</p>
       )}
+
+      {/* Accuracy warning at the bottom (owner, 2026-12-14), asking people to report problems. */}
+      <div
+        role="note"
+        className="mt-12 w-full max-w-2xl rounded-2xl border border-amber-400/40 bg-amber-400/[0.07] px-5 py-4 text-left"
+      >
+        <p className="text-sm font-semibold text-amber-200">⚠ Prices may be out of date</p>
+        <p className="mt-1 text-sm text-amber-100/75">
+          Some items may not be in stock or have outdated prices. If anything looks wrong,{" "}
+          <span className="font-semibold text-amber-100">PLEASE</span> report it, even small things. Every
+          report makes the list more accurate for everyone.
+        </p>
+        <button
+          type="button"
+          onClick={() => setReportOpen(true)}
+          className="mt-3 rounded-full bg-amber-300 px-5 py-2 text-sm font-medium text-neutral-950 transition-colors hover:bg-amber-200"
+        >
+          Report a problem
+        </button>
+      </div>
 
       {reportOpen && <ReportDialog receipts={receipts} onClose={closeReport} />}    </div>
   );
