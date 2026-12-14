@@ -353,6 +353,19 @@ def cmd_upload(_args) -> None:
         supabase_request("products", rows[i : i + 500], key, url, "store_id,source,source_sku")
         print(f"  uploaded {min(i + 500, len(rows))}/{len(rows)}", file=sys.stderr)
     print(f"Uploaded {len(rows)} products for {', '.join(store_ids)}", file=sys.stderr)
+    # Hide prices over 10x the cheapest for the same product (clear data errors; owner's rule).
+    req = urllib.request.Request(
+        f"{url}/rest/v1/rpc/hide_price_outliers",
+        data=b"{}",
+        method="POST",
+        headers={"apikey": key, "Content-Type": "application/json",
+                 **({"Authorization": f"Bearer {key}"} if key.startswith("eyJ") else {})},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            print(f"Hid {resp.read().decode().strip()} prices over 10x the cheapest", file=sys.stderr)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"Supabase refused hide_price_outliers (HTTP {e.code}): {e.read().decode('utf-8', 'replace')[:500]}")
 
 
 def main() -> None:
