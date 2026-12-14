@@ -456,8 +456,9 @@ grant execute on function public.suggest_products(text, int) to anon, authentica
 --     in the same aisle or department and share two of your real words (one if you only have one or
 --     two). Filler words (carbonated, can, approx…: noise_words()) are ignored when comparing names,
 --     and the same size is preferred.
---   • Out-of-stock products are no longer hidden (returned with in_stock = false): Rafeeq marks ~70% of
---     Lulu out of stock, but Lulu's own website shows many of them available.
+--   • Out-of-stock products are never returned, as matches or as alternatives (owner's rule,
+--     2026-12-14). They were shown with a note from 1 Dec because Rafeeq's Lulu stock flags were
+--     often wrong; Lulu has been removed.
 create index if not exists products_aisle_words_idx on public.products using gin (aisle_words);
 create index if not exists products_words_idx on public.products using gin (words);
 create index if not exists products_dept_words_idx on public.products using gin (dept_words);
@@ -484,7 +485,7 @@ returns table (
   score      real,
   rank       int,
   is_main    boolean,
-  in_stock   boolean   -- false = the source says out of stock (shown with a "may be out of stock" note)
+  in_stock   boolean   -- always true now (out-of-stock products are left out); kept so the columns don't change
 )
 language sql
 stable
@@ -544,7 +545,7 @@ as $$
       p.in_stock, sc.score, sc.is_main,
       row_number() over (
         partition by p.store_id
-        order by sc.is_main desc, p.in_stock desc, sc.score desc, p.price_qar asc, p.id
+        order by sc.is_main desc, sc.score desc, p.price_qar asc, p.id
       ) as rn
     from (
       -- Same product: has all of your real (non-size) words, or all but one.     (GIN index on words)
@@ -626,11 +627,11 @@ as $$
                    + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
          end)::real as score
     ) sc
-    -- Out-of-stock items are kept (sources' stock flags are often wrong, e.g. Lulu on Rafeeq);
-    -- in-stock ones win when a store has both.
+    -- Out-of-stock products are never shown, as matches or as alternatives.
     -- Alternatives must also share a product word (not just a country): no Egyptian onions for
     -- Egyptian potatoes.
-    where (mm.ok or ((m.in_kind >= 0.5 or m.in_dept)
+    where p.in_stock
+      and (mm.ok or ((m.in_kind >= 0.5 or m.in_dept)
                      and (q2.kind is null or p.words && q2.alt_words)))
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
