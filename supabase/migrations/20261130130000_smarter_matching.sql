@@ -302,6 +302,31 @@ $$;
 
 grant execute on function public.pick_product(text, int) to anon, authenticated;
 
+-- A multipack ("1L x 4", "1.5L×6", "200ml x 24", "pack of 6", "400g x 2", "250ml 30 Pcs").
+-- The unit must follow a number, so "Arabic Bread Small 10's" isn't read as "...l 10's".
+create or replace function public.is_multipack(t text)
+returns boolean
+language sql
+immutable
+as $$
+  select replace(lower(coalesce(t, '')), '×', 'x')
+         ~ '(\d\s*(ml|ltr|l|kg|gm|g)?\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|\d\s*(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
+$$;
+
+-- Two names differ in a "variant" word: one says diet / sweet / frozen… and the other doesn't.
+-- Takes match keys (filler already removed), so "drink" in "Kinza Cola Soft Drink" doesn't count.
+-- The dropdown's store count and the receipts both use this, so they agree.
+create or replace function public.variant_words_differ(a text[], b text[])
+returns boolean
+language sql
+immutable
+as $$
+  select exists (
+    select 1 from unnest(public.variant_words()) v
+    where (v = any(coalesce(a, '{}'))) <> (v = any(coalesce(b, '{}')))
+  )
+$$;
+
 -- Dropdown suggestions: same columns as before, now ranked by the plainness score, and store_count
 -- counts stores with near-identical names (75% of words), like the receipts do.
 drop function if exists public.suggest_products(text, int);
@@ -365,8 +390,9 @@ as $$
   )
   select
     t.name, t.size, t.image_url, t.min_price, t.max_price,
-    -- Stores with the same product: same key, or keys sharing 75% of their words both ways, like the
-    -- receipts (only names sharing its first word, e.g. the brand, are checked, to stay quick).
+    -- Stores with the same product, by the receipts' rules: keys sharing 75% of their words both
+    -- ways, no variant word on one side only (diet, sweet…), and multipack only matches multipack.
+    -- (Only names sharing its first word, e.g. the brand, are checked, to stay quick.)
     greatest(t.exact_stores, (
       select count(distinct h.pstore)::int
       from hits h
@@ -374,6 +400,9 @@ as $$
         and cardinality(t.mk) > 0
         and 2.0 * (select count(*) from unnest(t.mk) w where w = any(h.mk))
             >= 0.75 * (cardinality(t.mk) + cardinality(h.mk))
+        and not public.variant_words_differ(t.mk, h.mk)
+        and public.is_multipack(h.pname || ' ' || coalesce(h.psize, ''))
+            = public.is_multipack(t.name || ' ' || coalesce(t.size, ''))
     )) as store_count,
     t.score, t.kind
   from top t
@@ -383,19 +412,12 @@ $$;
 grant execute on function public.suggest_products(text, int) to anon, authenticated;
 
 -- ── Receipts: stricter "same product" at other stores ───────────────────────────────────────────
--- A multipack ("1L x 4", "200ml x 24", "pack of 6", "400g x 2").
-create or replace function public.is_multipack(t text)
-returns boolean
-language sql
-immutable
-as $$
-  select lower(coalesce(t, '')) ~ '(\d\s*(ml|ltr|l|kg|gm|g)?\s*x\s*\d|x\s*\d+\s*(''s|pcs|pieces)?\s*$|pack of|(ml|g|l)\s+\d+\s*(pcs|pieces|''s))'
-$$;
 
 -- search_list, current definition. Compared with 20261130120000_fast_search.sql:
---   • A product at another store only counts as "the same product" if its name has no extra variant
---     word (sweet, bites, chocolate…) and it isn't a multipack when yours isn't (or the other way
---     round). Such look-alikes become alternatives ("N more") instead. For typed words, extra
+--   • A product at another store only counts as "the same product" if neither name has a variant
+--     word the other lacks (diet, sweet, bites, chocolate…; filler like "drink" ignored) and it isn't
+--     a multipack when yours isn't (or the other way round). The dropdown's store count uses the
+--     same rules. Such look-alikes become alternatives ("N more") instead. For typed words, extra
 --     variant words lower the score.
 --   • Faster: words are compared using the stored word lists (no text patterns per product), and
 --     same-aisle alternatives are found with an index on the aisle words. Generic aisle words like
@@ -553,9 +575,11 @@ as $$
     ) m
     cross join lateral (
       -- Same product? Typed words: at least half of them in the name. Picked products: the names
-      -- share 75% of their real words (both ways), no extra variant word, and same multipack-ness.
+      -- share 75% of their real words (both ways), no variant word on one side only (filler like
+      -- "drink" doesn't count), and same multipack-ness.
       select case when q2.kind is null then m.in_name >= q2.main_min
-                  else m.shared >= 0.75 and m.extra_vars = 0 and not m.multi_diff
+                  else m.shared >= 0.75 and not public.variant_words_differ(q2.real_words, pk.mk)
+                       and not m.multi_diff
                        and not m.frozen_diff
                        and p.words @> q2.origin end as ok          -- picked Egypt → must say Egypt
     ) mm
