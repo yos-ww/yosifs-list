@@ -26,6 +26,8 @@ export type Match = {
   in_stock?: boolean;
   /** Loose produce priced per kg: how many of this product make your amount (500g for 1kg → 2). */
   qty_factor?: number | null;
+  /** The price was fixed by a shopper's report (approved by the owner). Filled in by the page. */
+  price_fixed?: boolean;
 };
 
 export type PricedProduct = {
@@ -37,6 +39,8 @@ export type PricedProduct = {
   price: number;
   /** Loose produce priced per kg, e.g. "≈1kg (2 × 500g)". */
   note?: string;
+  /** The price was fixed by a shopper's report. */
+  fixed?: boolean;
   sourceUrl?: string;
   /** False when this is only a same-kind alternative (never chosen automatically). */
   isMain: boolean;
@@ -89,6 +93,7 @@ function toPriced(m: Match, pickedSize?: string): PricedProduct {
       : undefined,
     sourceUrl: m.source_url ?? undefined,
     isMain: m.is_main !== false,
+    fixed: m.price_fixed === true,
   };
 }
 

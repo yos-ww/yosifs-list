@@ -30,6 +30,7 @@ export default function ReportDialog({
   const [correctPrice, setCorrectPrice] = useState("");
   const [note, setNote] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [errorText, setErrorText] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const line = receipt?.lines.find((l) => l.itemId === itemId) ?? receipt?.lines[0];
@@ -59,7 +60,10 @@ export default function ReportDialog({
         note: note.trim().slice(0, 500) || null,
       });
       setState("sent");
-    } catch {
+    } catch (err) {
+      // Limits set in the database come with a message to show; anything else is a generic retry.
+      const msg = err instanceof Error && !err.message.startsWith("Database error") ? err.message : "";
+      setErrorText(msg || "Couldn't send that. Please try again.");
       setState("error");
     }
   }
@@ -188,7 +192,7 @@ export default function ReportDialog({
             </label>
 
             {state === "error" && (
-              <p className="text-xs text-red-400">Couldn&apos;t send that. Please try again.</p>
+              <p className="text-xs text-red-400">{errorText}</p>
             )}
 
             <button

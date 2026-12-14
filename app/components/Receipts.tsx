@@ -76,7 +76,25 @@ export default function Receipts() {
         if (ctrl.signal.aborted) throw e;
         return new Promise((r) => setTimeout(r, 1000)).then(load);
       })
-      .then(([stores, matches]) => setData({ key: queriesKey, stores, matches }))
+      .then(async ([stores, matches]) => {
+        // Which of these prices were fixed by a shopper (approved on /admin). A small extra
+        // request; if it fails the receipts simply show no "fixed" marks.
+        const ids = [...new Set(matches.map((m) => m.product_id))];
+        const fixed = ids.length
+          ? await select<{ id: number }>(
+              "products",
+              "id",
+              ctrl.signal,
+              `id=in.(${ids.join(",")})&price_fixed_at=not.is.null`,
+            ).catch(() => [])
+          : [];
+        const fixedIds = new Set(fixed.map((f) => f.id));
+        setData({
+          key: queriesKey,
+          stores,
+          matches: matches.map((m) => (fixedIds.has(m.product_id) ? { ...m, price_fixed: true } : m)),
+        });
+      })
       .catch(() => {
         if (!ctrl.signal.aborted) setFailed(queriesKey);
       });
@@ -369,6 +387,14 @@ function Line({
         >
           {best && <span className="mr-1 text-neutral-300">•</span>}
           {line.lineTotal !== null ? formatQar(line.lineTotal) : "not found"}
+          {line.product?.fixed && (
+            <span
+              className="mt-0.5 block font-sans text-[10px] font-normal text-neutral-500"
+              title="A shopper reported the right price and it was checked"
+            >
+              ✓ fixed by a shopper
+            </span>
+          )}
         </span>
       </div>
 
