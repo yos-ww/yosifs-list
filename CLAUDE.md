@@ -17,7 +17,7 @@ _Update this line whenever a phase starts or finishes._
 
 ## Hard rules from the vision (don't break these)
 - **Design:** minimal and black, with *Yosif's List* in a classy italic serif at the top. Products show real store photos, never icons.
-- **No money:** no ads, subscriptions, affiliate links or tracking. Budget is about $10–20 a month at most, so use free tiers and **ask the owner before adding anything paid.** The owner's GitHub/LinkedIn logos (top right, `lib/site.ts`) are wanted and are not an ad. Keep them logos only, with no "by Yosif" text.
+- **No money:** no ads, subscriptions, affiliate links or tracking. Budget is about $10–20 a month at most, so use free tiers and **ask the owner before adding anything paid.** The owner's LinkedIn logo (top right, `lib/site.ts`) is wanted and is not an ad. Keep it a logo only, with no "by Yosif" text. The GitHub logo was removed at the owner's request (2026-12-14).
 - **Scope:** Doha only, English only (Arabic later). Stores: Carrefour, Lulu, Al Meera first (Lulu paused since 2026-12-14; see above).
 - **Searches never scrape live.** They read saved prices from the database.
 - **Scrapers are plain scripts, never AI.** One small scraper per store, gentle request rates, run on a schedule by GitHub Actions.
