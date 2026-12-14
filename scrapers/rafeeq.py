@@ -94,11 +94,16 @@ class Blocked(Exception):
 
 
 def fetch(url: str, retries: int = 2) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en"})
+    # Ask for compressed pages: about 35 KB instead of 194 KB each, much lighter for Rafeeq.
+    req = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en", "Accept-Encoding": "gzip"}
+    )
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(req, timeout=90) as resp:
                 body = resp.read()
+                if resp.headers.get("Content-Encoding", "").lower() == "gzip":
+                    body = gzip.decompress(body)
             if b"Attention Required! | Cloudflare" in body[:3000] or b"you have been blocked" in body[:5000]:
                 raise Blocked(f"challenge page at {url}")
             return body
