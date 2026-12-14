@@ -428,16 +428,46 @@ as $$
      and exists (select 1 from ub where not exists (select 1 from ua where public.words_equivalent(ua.w, ub.w)))
 $$;
 
+-- Store brands: a store's own label ("Spar Fresh Baguette White 300g", "Monoprix Green Beans 1Kg",
+-- "Al Meera Fresh Chicken Wings 500g"). Only that store sells it, so it may match an UNBRANDED product
+-- with the same name and size at another store (owner's decision, 2026-12-14). Lead-word form
+-- ("Al Meera" → 'meera'). One store's brand does NOT match another store's brand (not yet).
+create or replace function public.store_brands()
+returns text[]
+language sql
+immutable
+as $$ select array['spar', 'carrefour', 'monoprix', 'meera', 'almeera'] $$;
+
+-- A match key without its store brand, for comparing names ("Spar Fresh Baguette White 300g" is
+-- compared as {baguette, white, 300g}). Other brands stay: they must match.
+create or replace function public.without_store_brand(lead text, k text[])
+returns text[]
+language sql
+immutable
+as $$
+  select case when lead = any(public.store_brands()) then array_remove(k, lead) else k end
+$$;
+
 -- Brand must match: each name's lead word (see lead_word) must be in the other name (spellings and
 -- hand-kept pairs allowed). If "same product" is ever loosened, the brand should be the LAST thing
 -- allowed to differ. Takes lead words and match keys.
+-- Store brands: a store-brand name matches an unbranded name, i.e. one whose first real word is one of
+-- the store-brand name's product words ("Baguette White 300G" for "Spar Fresh Baguette White 300g").
+-- Two store brands only match if it's the same store brand.
 create or replace function public.leads_match(lead_a text, a text[], lead_b text, b text[])
 returns boolean
 language sql
 immutable
 as $$
-  select (lead_a is null or exists (select 1 from unnest(coalesce(b, '{}')) w where public.words_equivalent(lead_a, w)))
+  select case
+    when lead_a = any(public.store_brands()) and lead_b = any(public.store_brands()) then lead_a = lead_b
+    when lead_a = any(public.store_brands())
+      then lead_b is null or exists (select 1 from unnest(coalesce(a, '{}')) w where public.words_equivalent(lead_b, w))
+    when lead_b = any(public.store_brands())
+      then lead_a is null or exists (select 1 from unnest(coalesce(b, '{}')) w where public.words_equivalent(lead_a, w))
+    else (lead_a is null or exists (select 1 from unnest(coalesce(b, '{}')) w where public.words_equivalent(lead_a, w)))
      and (lead_b is null or exists (select 1 from unnest(coalesce(a, '{}')) w where public.words_equivalent(lead_b, w)))
+  end
 $$;
 
 -- Dropdown suggestions: same columns as before, now ranked by the plainness score, and store_count
@@ -469,7 +499,7 @@ as $$
       split_part(coalesce(pr.category, ''), ' / ', 2) as pkind,
       -- same product, differently named by each store → same key (one dropdown row)
       coalesce(nullif(pr.match_key, ''), lower(regexp_replace(pr.name, '\s+', ' ', 'g'))) as norm,
-      string_to_array(coalesce(pr.match_key, ''), ' ') as mk,
+      public.without_store_brand(pr.lead_word, string_to_array(coalesce(pr.match_key, ''), ' ')) as mk,
       (select count(*) from unnest(input.pats) pat where pr.name ~* pat)::real
         / greatest(cardinality(input.pats), 1) as in_name,
       public.plain_score(input.tw, true, pr.aisle_words, pr.variants, pr.plain_base) as plain
@@ -485,7 +515,7 @@ as $$
       h.norm, (array_agg(h.pname order by length(h.pname), h.pname))[1] as name,
       (array_agg(h.psize order by length(h.pname), h.pname))[1] as size,
       (array_agg(h.pimage order by (h.pimage is null), length(h.pname), h.pname))[1] as image_url,
-      min(h.mk) as mk,
+      min(h.mk) as mk,                                     -- (without a store brand)
       min(h.pprice) as min_price, max(h.pprice) as max_price,
       count(distinct h.pstore)::int as exact_stores,
       mode() within group (order by h.pkind) as kind,
@@ -496,7 +526,11 @@ as $$
   ),
   top as materialized (
     select g.*, (2 * g.in_name + g.plain + 0.15 * least(g.exact_stores, 5))::real as score,
-           (public.name_words(split_part(lower(btrim(g.name)), ' ', 1)))[1] as first_word,
+           -- first word, or for a store brand the first product word ("Spar Fresh Baguette" → baguette)
+           coalesce(
+             case when public.lead_word(g.name) = any(public.store_brands())
+                  then public.lead_word(regexp_replace(lower(g.name), '^\W*(al\s+)?' || public.lead_word(g.name) || '\M', '')) end,
+             (public.name_words(split_part(lower(btrim(g.name)), ' ', 1)))[1]) as first_word,
            public.lead_word(g.name) as lead
     from grouped g
     order by score desc, g.exact_stores desc, g.min_price asc, g.name
@@ -557,6 +591,7 @@ create index if not exists products_aisle_words_idx on public.products using gin
 create index if not exists products_words_idx on public.products using gin (words);
 create index if not exists products_dept_words_idx on public.products using gin (dept_words);
 create index if not exists products_lower_name_idx on public.products (lower(name));
+create index if not exists products_match_key_idx on public.products (match_key);   -- each store's own aisle
 
 -- The columns change (in_stock added), so drop the old version first.
 drop function if exists public.search_list(text[], int, text[]);
@@ -630,11 +665,41 @@ as $$
       (select w from unnest(q1.real_words) w where public.is_size_word(w) limit 1) as qsize
     from q1
     where cardinality(q1.real_words) > 0
+  ),
+  q3 as materialized (
+    select
+      q2.*,
+      -- your words without a store brand, for comparing names ("Spar Fresh Baguette White 300g" →
+      -- {baguette, white, 300g}; see without_store_brand)
+      public.without_store_brand(q2.lead, q2.real_words) as cmp_words,
+      array(select w from unnest(public.without_store_brand(q2.lead, q2.real_words)) w where w !~ '\d') as cmp_key_words,
+      -- alternatives are other brands, so the brand doesn't count towards the shared words:
+      -- "Spar Fresh Baguette White" → {baguette, white}, so Carrefour's "French Baguette" qualifies
+      -- (only matters with three words: two then means "share one"; with four or more, the pairs
+      -- without the brand are already among the pairs below)
+      case when q2.lead = any(q2.alt_words) and cardinality(q2.alt_words) = 3
+           then array_remove(q2.alt_words, q2.lead) else '{}' end as alt_nobrand,
+      -- each store's own aisle for this product ('carrefour:date' …): the aisle where that store keeps
+      -- a product with exactly your words. Carrefour keeps nuts under "dates & dried fruits", so its
+      -- alternatives for Bayara almonds come from there, not from chocolates.   (index on match_key)
+      array(select distinct c.store_id || ':' || w
+              from public.products c, unnest(c.aisle_words) w
+             where q2.kind is not null and c.in_stock
+               and c.match_key = array_to_string(q2.real_words, ' ')
+               and w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')) as home_aisles,
+      -- …and those aisle words, where they aren't your aisle's anyway (usually none)
+      array(select distinct c.w
+              from public.products c0, unnest(c0.aisle_words) c (w)
+             where q2.kind is not null and c0.in_stock
+               and c0.match_key = array_to_string(q2.real_words, ' ')
+               and c.w not in ('fresh', 'food', 'other', 'and', 'product', 'item', 'general')
+               and not c.w = any(q2.kind_words)) as home_words
+    from q2
   )
   select
     q2.idx, s.store_id, s.id, s.name, s.size, s.category,
     s.price_qar, s.image_url, s.source_url, s.score, s.rn::int, s.is_main, s.in_stock
-  from q2
+  from q3 as q2
   cross join lateral (
     select p.id, p.store_id, p.name, p.size, p.category, p.price_qar, p.image_url, p.source_url,
       p.in_stock, sc.score, sc.is_main,
@@ -653,6 +718,13 @@ as $$
               or coalesce(c.dept_words && q2.dept, false)
               or (q2.dept is null and cardinality(q2.kind_words) = 0))
       union
+      -- Same product shelved somewhere else (Carrefour keeps "Bayara Almonds Jumbo 300g" under dates &
+      -- dried fruits, the others under nuts): has ALL of your real words (store brand aside), in any
+      -- aisle. Picked products with two words or more only, to stay quick.    (GIN index on words)
+      select c.id from public.products c
+       where q2.kind is not null and cardinality(q2.cmp_key_words) > 1
+         and c.words @> q2.cmp_key_words
+      union
       -- Alternatives: same aisle or department, sharing two of your real words (one if you have
       -- only one or two). Origin words don't count: "Potato Egypt" → other potatoes, not Egyptian onions.
       select c.id
@@ -665,12 +737,34 @@ as $$
        where q2.kind is not null
          and (k1.i < k2.i or (cardinality(q2.alt_words) <= 2 and k1.i = k2.i))
       union
+      -- …the brand doesn't count (alternatives are other brands): "Spar Fresh Baguette White" shares
+      -- one of {baguette, white}, so Carrefour's "French Baguette" qualifies. Three-word names only.
+      select c.id
+        from unnest(q2.alt_nobrand) as k (w)
+        join public.products c
+          on (c.aisle_words && q2.kind_words or c.dept_words && q2.dept or c.aisle_words && q2.home_words)
+         and c.words @> array[k.w]
+       where q2.kind is not null
+      union
+      -- …and the aisle where a store keeps this product, if it isn't yours (Carrefour: nuts under
+      -- "dates & dried fruits"). Same shared-word rule.
+      select c.id
+        from unnest(q2.alt_words) with ordinality as k1 (w, i)
+        cross join unnest(q2.alt_words) with ordinality as k2 (w, i)
+        join public.products c
+          on c.aisle_words && q2.home_words
+         and c.words @> (case when cardinality(q2.alt_words) <= 2 then array[k1.w]
+                              else array[k1.w, k2.w] end)
+       where q2.kind is not null and cardinality(q2.home_words) > 0
+         and (k1.i < k2.i or (cardinality(q2.alt_words) <= 2 and k1.i = k2.i))
+      union
       -- Names that are only sizes/numbers: fall back to the fuzzy name match.     (trigram index)
       select c.id from public.products c
        where cardinality(q2.key_words) = 0 and q2.q <% c.name
     ) cand
     join public.products p on p.id = cand.id
-    cross join lateral (select string_to_array(coalesce(p.match_key, ''), ' ') as mk) pk
+    cross join lateral (select string_to_array(coalesce(p.match_key, ''), ' ') as mk,
+                               public.without_store_brand(p.lead_word, string_to_array(coalesce(p.match_key, ''), ' ')) as cmp) pk
     cross join lateral (
       select
         -- share of your real words found in this product's match key (its real words)
@@ -678,8 +772,9 @@ as $$
           / cardinality(q2.real_words) as in_name,
         -- how much the two names share, counted both ways (Dice): "Potato Sticks 500g" adds words
         -- that "Potato 500g" doesn't have, so it isn't the same product
-        2.0 * (select count(*) from unnest(q2.real_words) w where w = any(pk.mk))::real
-          / (cardinality(q2.real_words) + greatest(1, cardinality(pk.mk))) as shared,
+        -- (store brands left out: "Spar Fresh Baguette White 300g" vs "Baguette White 300G")
+        2.0 * (select count(*) from unnest(q2.cmp_words) w where w = any(pk.cmp))::real
+          / (greatest(1, cardinality(q2.cmp_words)) + greatest(1, cardinality(pk.cmp))) as shared,
         (select count(*) from unnest(q2.real_words) w where w = any(p.aisle_words))::real
           / cardinality(q2.real_words) as in_category,
         case when cardinality(q2.kind_words) > 0 then
@@ -687,6 +782,8 @@ as $$
             / cardinality(q2.kind_words)
         else 0 end as in_kind,
         coalesce(p.dept_words && q2.dept, false) as in_dept,
+        -- in the aisle where this store keeps a product with exactly your words
+        exists (select 1 from unnest(p.aisle_words) w where p.store_id || ':' || w = any(q2.home_aisles)) as in_home,
         coalesce(q2.qsize = any(pk.mk), false) as same_size,
         word_similarity(q2.q, p.name) as fuzzy,
         -- variant words in this product's NAME that aren't in yours (e.g. 'sweet' in "Sweet Potato")
@@ -707,8 +804,8 @@ as $$
       select case when q2.kind is null then m.in_name >= q2.main_min
                   else m.shared >= 0.75 and not public.variant_words_differ(q2.real_words, pk.mk)
                        and public.sizes_match(q2.real_words, pk.mk)
-                       and public.leads_match(q2.lead, q2.real_words, p.lead_word, pk.mk)
-                       and not public.names_swap_words(q2.real_words, pk.mk)
+                       and public.leads_match(q2.lead, q2.cmp_words, p.lead_word, pk.cmp)
+                       and not public.names_swap_words(q2.cmp_words, pk.cmp)
                        and not m.multi_diff
                        and not m.frozen_diff
                        and p.words @> q2.origin end as ok          -- picked Egypt → must say Egypt
@@ -721,6 +818,7 @@ as $$
                    + case when m.same_size then 0.3 else 0 end      -- same size preferred
                    + case when pk.mk = q2.real_words then 0.5 else 0 end  -- identical words: always the best match
               else 0.5 * m.fuzzy - 0.1 * m.extra_vars + 0.2 * m.in_kind
+                   + case when m.in_kind >= 0.5 or m.in_home then 0.6 else 0 end  -- same aisle first (nuts, not chocolates)
                    - case when m.frozen_diff then 0.3 else 0 end
                    + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
          end)::real as score
@@ -729,7 +827,7 @@ as $$
     -- Alternatives must also share a product word (not just a country): no Egyptian onions for
     -- Egyptian potatoes.
     where p.in_stock
-      and (mm.ok or ((m.in_kind >= 0.5 or m.in_dept)
+      and (mm.ok or ((m.in_kind >= 0.5 or m.in_dept or m.in_home)
                      and (q2.kind is null or p.words && q2.alt_words)))
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
