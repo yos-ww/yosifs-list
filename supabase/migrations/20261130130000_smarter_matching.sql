@@ -901,7 +901,8 @@ as $$
                    + case when m.same_size then 0.3 else 0 end      -- same size preferred
                    + case when pk.mk = q2.real_words then 0.5 else 0 end  -- identical words: always the best match
               else 0.5 * m.fuzzy - 0.1 * m.extra_vars + 0.2 * m.in_kind
-                   + case when m.in_kind >= 0.5 or m.in_home then 0.6 else 0 end  -- same aisle first (nuts, not chocolates)
+                   + case when m.in_kind >= 0.5 or m.in_home then 0.6            -- same aisle first (nuts, not chocolates)
+                          when m.in_kind > 0 then 0.3 else 0 end                  -- then a related aisle (Monoprix "UHT milk" for "long life milk")
                    - case when m.frozen_diff then 0.3 else 0 end
                    + case when m.same_size then 0.1 else 0 end      -- alternatives: most similar first
          end)::real as score
@@ -910,7 +911,7 @@ as $$
     -- Alternatives must also share a product word (not just a country): no Egyptian onions for
     -- Egyptian potatoes.
     where p.in_stock
-      and (mm.ok or ((m.in_kind >= 0.5 or m.in_dept or m.in_home)
+      and (mm.ok or ((m.in_kind > 0 or m.in_dept or m.in_home)          -- an aisle sharing a word with yours counts
                      and (q2.kind is null or p.words && q2.alt_words)))
   ) s
   where s.rn <= least(greatest(per_store, 1), 10)
