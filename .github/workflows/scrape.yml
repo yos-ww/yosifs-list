@@ -9,7 +9,7 @@
 name: Scrape prices
 
 on:
-  # Nightly schedule is OFF until the owner has checked Rafeeq prices against Talabat / in-store.
+  # Nightly schedule is OFF until the owner says to turn it on (prices were checked 26 Nov: 17/19 exact).
   # schedule:
   #   - cron: "0 21 * * *" # every night at 00:00 Doha time
   workflow_dispatch:

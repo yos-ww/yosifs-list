@@ -7,24 +7,24 @@ Build order for Yosif's List. Each phase ends with something the owner can see a
 | # | Phase | Done when |
 |---|-------|-----------|
 | 0 | **Setup**: git, Next.js scaffold, public GitHub repo, Vercel deploy | A black page saying *Yosif's List* is live on a `*.vercel.app` URL ✅ [yosifs-list.vercel.app](https://yosifs-list.vercel.app/) |
-| 1 | **List builder UI** (mock data): italic title, Enter adds an item with an animation, columns of 12, photo + name + ✕, `localStorage` autosave, optional `2x milk` quantities | The owner can build, remove and refresh a list on desktop and phone |
-| 2 | **Results receipts UI** (mock data): one receipt per store, sorted cheapest first, cheapest highlighted, "not found" rows, alternatives arrow, swipe on phones, disclaimer footer | The full list-to-results journey works with fake data |
-| 3 | **Database + search**: Supabase schema, `pg_trgm` fuzzy search, `/api/search`, seed data | "milk", "eggs" and "rice" return sensible matches from the DB ✅ (live with sample data) |
-| 4 | **Scrapers**, one store at a time (Carrefour, Lulu, Al Meera): recon in `docs/scraping-notes.md`, then `scrapers/<store>.py`, a weekly GitHub Action with one job per store, and a product-count health check | All three stores refresh weekly on their own |
+| 1 | **List builder UI** (mock data): italic title, Enter adds an item with an animation, columns of 12, photo + name + ✕, `localStorage` autosave, optional `2x milk` quantities | The owner can build, remove and refresh a list on desktop and phone ✅ |
+| 2 | **Results receipts UI** (mock data): one receipt per store, sorted cheapest first, cheapest highlighted, "not found" rows, alternatives arrow, swipe on phones, disclaimer footer | The full list-to-results journey works with fake data ✅ |
+| 3 | **Database + search**: Supabase schema, fuzzy search, seed data. The browser calls the `search_list` database function directly (no `/api/search` route) | "milk", "eggs" and "rice" return sensible matches from the DB ✅ |
+| 4 | **Scrapers**: the store sites block scripts, so one scraper reads **Rafeeq** for all five chains (Al Meera, Carrefour, Lulu, Spar, Monoprix); see `docs/scraping-notes.md`. Nightly GitHub Action scrapes one of 16 slices, plus a product-count health check | Full load done ✅ (124k products, 30 Nov). Still to do: turn on the nightly schedule (owner's OK), add the health check, decide what to do about Lulu (Rafeeq's Lulu prices were 2 of 10 right) |
 | 5 | **Accounts + saved lists**: username/password (hidden made-up email in Supabase Auth), past lists, `last_login`, yearly inactive cleanup | Sign up, save, log out and in, and reload an old list all work |
-| 6 | **"Fix this price"**: correction form, owner approval on `/admin`, rate limiting | A correction can be submitted, approved and shown |
+| 6 | **"Fix this price"**: correction form, owner approval on `/admin`, rate limiting | A correction can be submitted, approved and shown. *Started:* the "Report a problem" form saves to the `reports` table; approval, rate limiting and showing fixes are still to do |
 | 7 | **Launch polish**: phone testing, loading/empty/error states, favicon, optional domain, "How it works" page | Ready to share |
 | — | **After launch (once there are real visitor numbers)**: email the chains (Al Meera first) for permission or a data feed; offer **Snoonu Mart** and **Talabat Mart** a place in the comparison (as neutral extra stores, never promoted) in exchange for permission to use their data | Owner sends the emails; Claude drafts them |
 | — | **Later**: more stores, AI product matching, AI scraper repair, smarter search, Arabic | Only if needed |
 
-## Planned layout
+## Layout
 ```
 app/page.tsx              list builder
 app/results/page.tsx      receipts
-app/api/search/route.ts   search endpoint
-supabase/migrations/      SQL schema
-scrapers/<store>.py       one scraper per store
-scrapers/common.py        shared save-to-Supabase helper
-.github/workflows/        scrape.yml, cleanup-inactive.yml
-docs/                     vision, roadmap, scraping notes
+app/components/           ListBuilder, Receipts, ReportDialog, ...
+lib/                      Supabase calls, list storage, receipt building
+supabase/migrations/      SQL schema and search functions (all safe to re-run)
+scrapers/rafeeq.py        the one scraper (all chains, via Rafeeq)
+.github/workflows/        scrape.yml, migrate.yml (cleanup-inactive.yml comes in Phase 5)
+docs/                     vision, roadmap, scraping notes, price check
 ```
