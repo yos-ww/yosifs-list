@@ -35,6 +35,7 @@ from pathlib import Path
 
 BASE = "https://www.gorafeeq.com"
 SITEMAP_INDEX = f"{BASE}/sitemap.xml"
+PLACEHOLDER_PRICE = 999  # Rafeeq's stand-in for "no real price" (seen 2026-12-14)
 USER_AGENT = "grocery-price-compare/0.1 (free non-commercial price comparison; weekly, 1 req/s)"
 DELAY_SECONDS = 1.0
 DATA_DIR = Path(__file__).parent / "data"
@@ -307,7 +308,9 @@ def scrape_product(chain: str, sku: str, info: dict, now: str) -> dict | None:
         "size": size.group(1) if size else None,
         "category": info["category"],
         "price_qar": round(price, 2),
-        "in_stock": "InStock" in str(offer.get("availability", "InStock")),
+        # Rafeeq shows "QAR 999" (still marked in stock) when it has no real price, e.g. Carrefour's
+        # "Ghada Sunflower Oil 1.8L". Save those as out of stock so they're hidden (owner's rule).
+        "in_stock": "InStock" in str(offer.get("availability", "InStock")) and price != PLACEHOLDER_PRICE,
         "image_url": image,
         "source_url": info["url"],
         "scraped_at": now,
