@@ -64,3 +64,12 @@ A short, friendly email to each source: free, no ads, non-commercial, weekly gen
 | Snoonu | customer.support@snoonu.com (App Store listing) | | |
 | Rafeeq | via gorafeeq.com | | |
 | Lulu, Al Meera, Talabat, Keeta | to find | | |
+
+## Deferred: before the next full scrape
+The Dec 2026 refresh used a quick fix: the scraper's login gets up to 2 minutes for the step that hides wrong prices (10× the cheapest for the same product). That's enough for one-off refreshes. Before scraping regularly, do these, in this order:
+
+1. Investigate the 10× prices. List every hidden price and check it against its Rafeeq page. Suspected cause: cartons listed under a single item's name (e.g. Al Meera California Garden Light Tuna 185g at QAR 297 ≈ 48 cans). Keep cartons hidden; don't guess per-item prices. Only check Al Meera's own site by hand unless its terms allow scripts.
+2. Add a "price flagged as wrong" flag the scraper can't overwrite. Today, marking a product in stock unhides flagged prices. The flag lifts only when the store's price changes, and the new price is checked again.
+3. Check only products saved in each slice (plus their matched products), not all 124k. Keep the full check in the database update job as a backstop.
+
+Also still open: the anonymous no-results search log, and a keep-warm ping for the ~3 s first search.
