@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import http.client
 import json
 import os
 import re
@@ -93,6 +94,12 @@ class Blocked(Exception):
     """The site refused us. Per our rules we stop instead of working around it."""
 
 
+# Network hiccups worth trying again: timeouts, dropped connections, and pages that stop
+# halfway through downloading (IncompleteRead) or arrive as broken gzip.
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, EOFError, gzip.BadGzipFile)
+MAX_FAILURES_IN_A_ROW = 20  # after this many pages fail in a row, the network is down: stop and save what we have
+
+
 def fetch(url: str, retries: int = 2) -> bytes:
     # Ask for compressed pages: about 35 KB instead of 194 KB each, much lighter for Rafeeq.
     req = urllib.request.Request(
@@ -117,7 +124,7 @@ def fetch(url: str, retries: int = 2) -> bytes:
             wait = 30 if e.code == 429 else 10 * (attempt + 1)
             print(f"  HTTP {e.code}, waiting {wait}s…", file=sys.stderr)
             time.sleep(wait)
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except NETWORK_ERRORS as e:
             if attempt == retries:
                 raise
             print(f"  network error ({e}), retrying…", file=sys.stderr)
@@ -263,7 +270,7 @@ def cmd_scrape(args) -> None:
     print(f"{len(todo)} product pages to visit", file=sys.stderr)
 
     DATA_DIR.mkdir(exist_ok=True)
-    ok = skipped = 0
+    ok = skipped = failed_in_a_row = 0
     with PRODUCTS_FILE.open("a" if args.append else "w") as out:
         for n, (chain, sku, info) in enumerate(todo, 1):
             if deadline and time.monotonic() > deadline:
@@ -272,7 +279,18 @@ def cmd_scrape(args) -> None:
             if n % 250 == 0:
                 print(f"  {n}/{len(todo)} ({ok} saved)", file=sys.stderr)
             time.sleep(DELAY_SECONDS)
-            row = scrape_product(chain, sku, info, now)
+            try:
+                row = scrape_product(chain, sku, info, now)
+                failed_in_a_row = 0
+            except NETWORK_ERRORS as e:
+                # One bad page shouldn't lose the whole slice: skip it and carry on.
+                failed_in_a_row += 1
+                print(f"  gave up on {info['url']} ({e!r})", file=sys.stderr)
+                if failed_in_a_row >= MAX_FAILURES_IN_A_ROW:
+                    print(f"{failed_in_a_row} pages failed in a row; stopping and saving what we have.", file=sys.stderr)
+                    break
+                skipped += 1
+                continue
             if row is None:
                 skipped += 1
                 continue
