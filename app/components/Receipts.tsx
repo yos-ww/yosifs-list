@@ -15,6 +15,7 @@ import {
   type ReceiptLine,
   type Store,
 } from "@/lib/results";
+import { storeColors } from "@/lib/site";
 import { rpc, select } from "@/lib/supabase";
 import ListControls from "./ListControls";
 import ProductThumb from "./ProductThumb";
@@ -285,10 +286,13 @@ function ReceiptCard({
   onToggle: (key: string) => void;
   onChoose: (itemId: string, productId: string) => void;
 }) {
+  const color = storeColors[receipt.storeId];
   return (
     <section
       aria-label={`${receipt.storeName} receipt`}
-      className={`relative w-[85vw] max-w-80 shrink-0 snap-center rounded-2xl border px-5 pb-4 pt-6 sm:w-72 ${
+      // The store's colour along the top edge, so each receipt is easy to spot when they swap places.
+      style={color ? { borderTopColor: color } : undefined}
+      className={`relative w-[85vw] max-w-80 shrink-0 snap-center rounded-2xl border border-t-2 px-5 pb-4 pt-6 sm:w-72 ${
         isCheapest
           ? "border-neutral-600 bg-neutral-900/80 shadow-[0_0_40px_rgba(255,255,255,0.06)]"
           : "border-neutral-800 bg-neutral-950"
@@ -299,7 +303,10 @@ function ReceiptCard({
           Cheapest
         </span>
       )}
-      <h2 className="text-center font-mono text-sm uppercase tracking-[0.25em] text-neutral-100">
+      <h2
+        style={color ? { color } : undefined}
+        className="text-center font-mono text-sm uppercase tracking-[0.25em] text-neutral-100"
+      >
         {receipt.storeName}
       </h2>
       <Divider />
