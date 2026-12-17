@@ -16,6 +16,7 @@ import {
   type Store,
 } from "@/lib/results";
 import { rpc, select } from "@/lib/supabase";
+import ListControls from "./ListControls";
 import ProductThumb from "./ProductThumb";
 import ReportDialog from "./ReportDialog";
 
@@ -55,14 +56,29 @@ export default function Receipts() {
   }, [upgradeKey]);
 
   // Only search again when the items themselves change (not when a quantity changes).
-  const queriesKey = JSON.stringify(items.map((i) => [searchTerm(i), i.kind ?? null]));
+  const entries = useMemo(
+    () => items.map((i) => JSON.stringify([i.id, searchTerm(i), i.kind ?? null])),
+    [items],
+  );
+  const queriesKey = `[${entries.join(",")}]`;
+
+  // Where each item sits in the last search (1-based, like the database's query_idx).
+  const loadedPos = useMemo(() => {
+    if (!data) return null;
+    const loaded = (JSON.parse(data.key) as unknown[]).map((e) => JSON.stringify(e));
+    return new Map(loaded.map((e, i) => [e, i + 1]));
+  }, [data]);
+  // An item removed on this page doesn't need a new search: the prices already loaded still cover
+  // the rest of the list. Only a new or changed item does.
+  const covered = !!loadedPos && entries.every((e) => loadedPos.has(e));
+  const fetchKey = covered && data ? data.key : queriesKey;
 
   useEffect(() => {
     if (!hydrated || upgradeKey !== "[]") return; // wait until plain words are turned into products
-    const parsed = JSON.parse(queriesKey) as [string, string | null][];
+    const parsed = JSON.parse(fetchKey) as [string, string, string | null][];
     if (parsed.length === 0) return;
-    const queries = parsed.map(([q]) => q);
-    const kinds = parsed.map(([, k]) => k);
+    const queries = parsed.map(([, q]) => q);
+    const kinds = parsed.map(([, , k]) => k);
     const ctrl = new AbortController();
     const load = () =>
       Promise.all([
@@ -90,24 +106,29 @@ export default function Receipts() {
           : [];
         const fixedIds = new Set(fixed.map((f) => f.id));
         setData({
-          key: queriesKey,
+          key: fetchKey,
           stores,
           matches: matches.map((m) => (fixedIds.has(m.product_id) ? { ...m, price_fixed: true } : m)),
         });
       })
       .catch(() => {
-        if (!ctrl.signal.aborted) setFailed(queriesKey);
+        if (!ctrl.signal.aborted) setFailed(fetchKey);
       });
     return () => ctrl.abort();
-  }, [hydrated, upgradeKey, queriesKey, attempt]);
+  }, [hydrated, upgradeKey, fetchKey, attempt]);
 
   const receipts = useMemo(() => {
-    if (!data || data.key !== queriesKey) return null;
+    if (!data || !loadedPos || !covered) return null;
+    // Renumber the loaded matches to the list as it is now (items may have been removed).
+    const newPos = new Map(entries.map((e, i) => [loadedPos.get(e)!, i + 1]));
+    const matches = data.matches
+      .filter((m) => newPos.has(m.query_idx))
+      .map((m) => ({ ...m, query_idx: newPos.get(m.query_idx)! }));
     // Leave out stores that matched nothing on this list.
-    const withMatches = new Set(data.matches.map((m) => m.store_id));
+    const withMatches = new Set(matches.map((m) => m.store_id));
     const stores = data.stores.filter((s) => withMatches.has(s.id));
-    return sortReceipts(buildReceipts(items, stores, data.matches, choices));
-  }, [data, queriesKey, items, choices]);
+    return sortReceipts(buildReceipts(items, stores, matches, choices));
+  }, [data, loadedPos, covered, entries, items, choices]);
 
   // Close the alternatives menu on Escape or a click outside it.
   useEffect(() => {
@@ -138,7 +159,7 @@ export default function Receipts() {
   }
 
   if (!receipts) {
-    if (failed === queriesKey) {
+    if (failed === fetchKey) {
       return (
         <div className="mt-6 text-center">
           <p className="text-sm text-neutral-500">Couldn&apos;t load prices right now.</p>
@@ -183,6 +204,7 @@ export default function Receipts() {
 
   return (
     <div className="flex w-full flex-col items-center">
+      <ListControls items={items} />
       {multi && (
         <div className="mb-8 max-w-xl text-center text-sm text-neutral-400">
           {winner ? (
