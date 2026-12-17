@@ -462,13 +462,15 @@ $$;
 -- Two names differ in a "variant" word: one says diet / sweet / frozen… and the other doesn't.
 -- Takes match keys (filler already removed), so "drink" in "Kinza Cola Soft Drink" doesn't count.
 -- The dropdown's store count and the receipts both use this, so they agree.
--- Version words, checked here only (not stored, so adding one needs no recalculation): long-life vs
--- fresh milk, regular vs light / zero / sugar-free (Coke Light ≠ Coca-Cola). 'lite' counts as 'light'.
+-- Version words, checked here only (not stored, so adding one needs no recalculation): regular vs
+-- light / zero / sugar-free (Coke Light ≠ Coca-Cola). 'lite' counts as 'light'.
+-- UHT and long-life don't count (owner, 2026-12-17): "Ufc Refresh UHT Coconut Water 1L" is the same
+-- drink as "Ufc Refresh Coconut Water 1L", and UHT / long-life / plain milk of one brand and size compare.
 create or replace function public.version_words()
 returns text[]
 language sql
 immutable
-as $$ select array['long', 'uht', 'light', 'zero', 'free'] $$;
+as $$ select array['light', 'zero', 'free'] $$;
 
 create or replace function public.variant_words_differ(a text[], b text[])
 returns boolean
