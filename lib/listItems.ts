@@ -13,6 +13,11 @@ export type ListItem = {
    * match that exact product, and offer other products of this kind as alternatives.
    */
   kind?: string;
+  /**
+   * Alternatives picked on the results page, store id → product id. Saved with the item so a
+   * refresh keeps them; if a pick is no longer offered, that store's usual match is shown.
+   */
+  picks?: Record<string, string>;
 };
 
 const MAX_QTY = 99;

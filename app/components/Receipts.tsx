@@ -26,8 +26,6 @@ type Loaded = { key: string; stores: Store[]; matches: Match[] };
 export default function Receipts() {
   const items = useListItems();
   const hydrated = useHydrated();
-  /** Alternatives the user picked, keyed by `${storeId}:${itemId}`. */
-  const [choices, setChoices] = useState<Record<string, string>>({});
   /** Which item's alternatives menu is open, as `${storeId}:${itemId}`. */
   const [open, setOpen] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
@@ -117,6 +115,15 @@ export default function Receipts() {
       });
     return () => ctrl.abort();
   }, [hydrated, upgradeKey, fetchKey, attempt]);
+
+  /** Alternatives the user picked (saved with each list item), keyed by `${storeId}:${itemId}`. */
+  const choices = useMemo(
+    () =>
+      Object.fromEntries(
+        items.flatMap((i) => Object.entries(i.picks ?? {}).map(([store, id]) => [`${store}:${i.id}`, id])),
+      ),
+    [items],
+  );
 
   const receipts = useMemo(() => {
     if (!data || !loadedPos || !covered) return null;
@@ -237,7 +244,8 @@ export default function Receipts() {
             open={open}
             onToggle={(key) => setOpen((cur) => (cur === key ? null : key))}
             onChoose={(itemId, productId) => {
-              setChoices((c) => ({ ...c, [`${r.storeId}:${itemId}`]: productId }));
+              const item = items.find((i) => i.id === itemId);
+              updateListItem(itemId, { picks: { ...item?.picks, [r.storeId]: productId } });
               setOpen(null);
             }}
           />

@@ -15,7 +15,13 @@ const listeners = new Set<() => void>();
 
 function isItem(x: unknown): x is ListItem {
   const i = x as ListItem;
-  return !!i && typeof i.id === "string" && typeof i.query === "string" && typeof i.qty === "number";
+  return (
+    !!i &&
+    typeof i.id === "string" &&
+    typeof i.query === "string" &&
+    typeof i.qty === "number" &&
+    (i.picks === undefined || (typeof i.picks === "object" && i.picks !== null))
+  );
 }
 
 function read(): ListItem[] {
