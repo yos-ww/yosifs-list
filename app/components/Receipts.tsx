@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { lookupProduct, searchTerm, splitSize, withSize } from "@/lib/listItems";
 import { updateListItem, useHydrated, useListItems } from "@/lib/listStore";
@@ -38,20 +38,27 @@ export default function Receipts() {
   // into one product each, like newly typed words, so every store is compared on the same product
   // (and the slower plain-word search is avoided). Each item is tried once per visit.
   const [tried, setTried] = useState<ReadonlySet<string>>(() => new Set());
+  /** Lookups already started, so an answer arriving (which changes the list) doesn't start them again. */
+  const started = useRef(new Set<string>());
   const upgradeKey = hydrated
     ? JSON.stringify(items.filter((i) => !i.kind && !tried.has(i.id)).map((i) => [i.id, i.query]))
     : "[]";
 
   useEffect(() => {
-    const todo = JSON.parse(upgradeKey) as [string, string][];
+    const todo = (JSON.parse(upgradeKey) as [string, string][]).filter(([id]) => !started.current.has(id));
     if (todo.length === 0) return;
-    Promise.all(
-      todo.map(([id, query]) =>
-        lookupProduct(query)
+    todo.forEach(([id]) => started.current.add(id));
+    // A few at a time: 25 lookups at once overload the database and they all time out.
+    const queue = [...todo];
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [id, query] = next;
+        await lookupProduct(query)
           .then((found) => found && updateListItem(id, found))
-          .catch(() => {}), // no match or offline: it stays as typed words
-      ),
-    ).finally(() => setTried((t) => new Set([...t, ...todo.map(([id]) => id)])));
+          .catch(() => {}); // no match or offline: it stays as typed words
+      }
+    };
+    Promise.all([worker(), worker(), worker()]).finally(() => setTried((t) => new Set([...t, ...todo.map(([id]) => id)])));
   }, [upgradeKey]);
 
   // Only search again when the items themselves change (not when a quantity changes).
